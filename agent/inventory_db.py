@@ -424,6 +424,30 @@ def list_inventory():
     return [_item_row_to_dict(row) for row in rows]
 
 
+def refresh_items(items):
+    """
+    Re-reads the given item dicts (as a lookup tool returned them) from the
+    database, by id, keeping their order. For a table that was built before
+    a sale/restock/edit in the same turn and would otherwise still show the
+    old stock or price. Items without an id, or no longer present, come back
+    unchanged; extra keys on the originals (e.g. check_stock's
+    recent_transactions) are kept.
+    """
+    ids = [item["id"] for item in items if item.get("id") is not None]
+
+    if not ids:
+        return items
+
+    with _connect() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM items WHERE id IN ({','.join('?' * len(ids))})", ids
+        ).fetchall()
+
+    fresh = {row["id"]: _item_row_to_dict(row) for row in rows}
+
+    return [{**item, **fresh.get(item.get("id"), {})} for item in items]
+
+
 def inventory_overview():
     """
     The full catalog plus roll-up totals, for a dedicated human-

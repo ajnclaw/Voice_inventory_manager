@@ -1,9 +1,21 @@
 import re
 from datetime import datetime
 
+from . import inventory_db
 from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL
 from .llm_client import chat
 from .tools import TOOL_SCHEMAS, ToolManager
+
+# Tools that change an item's stock or fields, after which an item table
+# built from an earlier lookup in the same turn must be re-read.
+ITEM_CHANGING_TOOLS = {
+    "record_sale",
+    "record_restock",
+    "adjust_stock",
+    "set_price",
+    "set_category",
+    "rename_item",
+}
 
 
 SYSTEM_PROMPT = """
@@ -355,6 +367,12 @@ class Responder:
                             )
                         if output:
                             last_item_list = output
+                    elif tool_name in ITEM_CHANGING_TOOLS and last_item_list:
+                        # The table was filled by a lookup made BEFORE this
+                        # change (search, then record the sale), so as it
+                        # stands it shows the old stock/price -- the owner
+                        # only saw the new numbers on their next lookup.
+                        last_item_list = inventory_db.refresh_items(last_item_list)
 
                 messages.append(
                     {
