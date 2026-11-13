@@ -60,7 +60,17 @@ def _has_discounts(bill):
 def _seller_lines(bill):
     seller = bill["seller"]
 
-    return [line for line in (seller["street"], seller["city_line"], seller["phone"], seller["email"]) if line]
+    gstin, pan = seller.get("gstin"), seller.get("pan")
+
+    # Nothing is printed for a detail the business doesn't have: no label,
+    # no blank line.
+    return [
+        line for line in (
+            seller["street"], seller["city_line"], seller["phone"], seller["email"],
+            f"GSTIN: {gstin}" if gstin else None,
+            f"PAN: {pan}" if pan else None,
+        ) if line
+    ]
 
 
 def _buyer_lines(bill):
@@ -120,7 +130,10 @@ def render_html(bill, pdf_url=None):
 
     seller_html = "".join(f"<div>{_e(line)}</div>" for line in _seller_lines(bill))
     buyer_html = "".join(f"<div>{_e(line)}</div>" for line in _buyer_lines(bill)) or '<div class="muted">Walk-in customer</div>'
-    terms_html = f'<div class="terms-text">{_e(bill["terms"])}</div>' if bill["terms"] else ""
+    terms_html = (
+        f'<div class="terms"><b>TERMS</b><div class="terms-text">{_e(bill["terms"])}</div></div>'
+        if bill["terms"] else ""
+    )
     pdf_link = f'<a class="btn" href="{_e(pdf_url)}">Download PDF</a>' if pdf_url else ""
     columns = ["DESCRIPTION", "QTY", "PRICE"] + (["DISCOUNT"] if show_discount else []) + ["AMOUNT"]
     head = "".join(
@@ -213,7 +226,7 @@ def render_html(bill, pdf_url=None):
     {totals_html}
     <div class="trow total"><span>TOTAL</span><span>₹{format_money(bill["total_paise"])}</span></div>
   </div>
-  <div class="terms"><b>TERMS</b>{terms_html}</div>
+  {terms_html}
   <div class="thanks">Thank you for your business!</div>
   <div class="band bottom"></div>
 </div>
@@ -436,12 +449,13 @@ def render_pdf(bill):
     text(amount_x, y + 16, "Rs." + format_money(bill["total_paise"]), 11.5, bold, align="right")
     y += 24 + 34
 
-    text(MARGIN, y, "TERMS", 9.5, bold, color=(0.33, 0.33, 0.33))
-    y += 14
+    if terms_lines:
+        text(MARGIN, y, "TERMS", 9.5, bold, color=(0.33, 0.33, 0.33))
+        y += 14
 
-    for line in terms_lines:
-        text(MARGIN, y, line, 9)
-        y += 12
+        for line in terms_lines:
+            text(MARGIN, y, line, 9)
+            y += 12
 
     text(right, max(y + 26, PAGE_H - 54), "Thank you for your business!", 9.5, bold, align="right")
 

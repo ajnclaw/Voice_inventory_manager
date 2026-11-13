@@ -338,13 +338,14 @@ def finalize_sale(lines, tax_rate=None, buyer=None, request_id=None):
             cursor = conn.execute(
                 "INSERT INTO bills (business_id, seq, bill_number, request_id, created_at, created_by, "
                 "seller_name, seller_street, seller_city_line, seller_phone, seller_email, "
+                "seller_gstin, seller_pan, "
                 "buyer_name, buyer_phone, buyer_address, currency, gross_paise, discount_paise, "
                 "subtotal_paise, tax_rate, tax_paise, total_paise, terms) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'INR', ?, ?, ?, ?, ?, ?, ?)",
                 (
                     business_id, seq, bill_number, request_id, created_at, actor,
                     seller["name"], seller["street"], _city_line(seller), seller["phone"],
-                    seller["email"], buyer["name"], buyer["phone"], buyer["address"],
+                    seller["email"], seller["gstin"], seller["pan"], buyer["name"], buyer["phone"], buyer["address"],
                     totals["gross_paise"], totals["discount_paise"], totals["subtotal_paise"],
                     totals["tax_rate"], totals["tax_paise"], totals["total_paise"], seller["terms"],
                 ),
@@ -418,6 +419,7 @@ def _bill_dict(row, line_rows):
             "name": row["seller_name"], "street": row["seller_street"],
             "city_line": row["seller_city_line"], "phone": row["seller_phone"],
             "email": row["seller_email"],
+            "gstin": row["seller_gstin"], "pan": row["seller_pan"],
         },
         "buyer": {
             "name": row["buyer_name"], "phone": row["buyer_phone"], "address": row["buyer_address"],

@@ -586,6 +586,47 @@ class TenantIsolationOverHttpTests(HttpCase):
         self.assertNotIn(NEWBIZ, histories)
 
 
+class TaxNumberHttpTests(HttpCase):
+    GSTIN = "27ABCDE1234F1Z5"
+    PAN = "ABCDE1234F"
+
+    def test_register_with_tax_numbers_and_a_bad_one_is_refused(self):
+        self.open_registration()
+
+        response, body = self.post("/business/register", NEWBIZ, {**FORM, "gstin": "nope"})
+        self.assertEqual(response.status, 400)
+        self.assertIn("GSTIN", body["error"])
+        self.assertEqual(len(business.list_businesses()), 1)
+
+        response, body = self.post("/business/register", NEWBIZ, {**FORM, "gstin": self.GSTIN.lower(), "pan": self.PAN})
+        self.assertEqual(response.status, 201)
+        stored = business.get_business(body["business"]["id"])
+        self.assertEqual((stored["gstin"], stored["pan"]), (self.GSTIN, self.PAN))
+
+    def test_the_numbers_are_edited_in_the_form_and_printed_on_the_next_bill(self):
+        response, body = self.post("/business/update", OWNER, {"gstin": self.GSTIN, "pan": self.PAN})
+        self.assertEqual(response.status, 200)
+        self.assertEqual((body["business"]["gstin"], body["business"]["pan"]), (self.GSTIN, self.PAN))
+
+        response, me = self.get("/business/me", OWNER)
+        self.assertEqual(me["business"]["details"]["gstin"], self.GSTIN)
+
+        self.assertEqual(self.sale(OWNER, self.oil)[0].status, 201)
+        response, html = self.get("/bills/1/view", OWNER, raw=True)
+        self.assertIn(f"GSTIN: {self.GSTIN}".encode(), html)
+        self.assertIn(f"PAN: {self.PAN}".encode(), html)
+
+        # Cleared again: the next bill has neither line.
+        self.assertEqual(self.post("/business/update", OWNER, {"gstin": "", "pan": ""})[0].status, 200)
+        self.assertEqual(self.sale(OWNER, self.oil)[0].status, 201)
+        response, html = self.get("/bills/2/view", OWNER, raw=True)
+        self.assertNotIn(b"GSTIN", html)
+        self.assertNotIn(b"PAN:", html)
+
+        response, html = self.get("/bills/1/view", OWNER, raw=True)    # the first bill is unchanged
+        self.assertIn(self.GSTIN.encode(), html)
+
+
 class RedactionTests(HttpCase):
     def test_buyer_details_reach_the_bill_and_nowhere_else(self):
         out = io.StringIO()

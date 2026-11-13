@@ -479,5 +479,134 @@ class RenderTests(BillingCase):
             self.assertEqual(bill_render.format_date("2026-11-12T10:00:00+00:00"), "12/11/2026")
 
 
+GSTIN = "27ABCDE1234F1Z5"
+PAN = "ABCDE1234F"
+
+
+class TaxNumberTests(BillingCase):
+    """GSTIN and PAN: optional, validated, copied onto each bill, and printed
+    only when the business has them."""
+
+    def sell(self):
+        result = billing.finalize_sale([self.line(self.filter, 1)], tax_rate=18)
+        return billing.get_bill(result["bill_id"])
+
+    def pdf_text(self, bill):
+        import pymupdf
+
+        with pymupdf.open(stream=bill_render.render_pdf(bill), filetype="pdf") as doc:
+            return "".join(page.get_text() for page in doc)
+
+    def test_both_are_printed_on_the_html_and_pdf_when_present(self):
+        business.update_business(1, {"gstin": GSTIN, "pan": PAN}, actor="owner@example.com")
+        bill = self.sell()
+
+        self.assertEqual((bill["seller"]["gstin"], bill["seller"]["pan"]), (GSTIN, PAN))
+
+        page = bill_render.render_html(bill)
+        self.assertIn(f"GSTIN: {GSTIN}", page)
+        self.assertIn(f"PAN: {PAN}", page)
+
+        text = self.pdf_text(bill)
+        self.assertIn(f"GSTIN: {GSTIN}", text)
+        self.assertIn(f"PAN: {PAN}", text)
+
+    def test_nothing_is_printed_for_a_number_the_business_does_not_have(self):
+        bill = self.sell()                                      # the default test shop has neither
+        page, text = bill_render.render_html(bill), self.pdf_text(bill)
+
+        for output in (page, text):
+            self.assertNotIn("GSTIN", output)
+            self.assertNotIn("PAN:", output)
+
+        business.update_business(1, {"gstin": GSTIN}, actor="owner@example.com")   # only one of them
+        bill = self.sell()
+        page, text = bill_render.render_html(bill), self.pdf_text(bill)
+
+        for output in (page, text):
+            self.assertIn(f"GSTIN: {GSTIN}", output)
+            self.assertNotIn("PAN:", output)
+
+    def test_a_bill_keeps_the_numbers_it_was_made_with(self):
+        business.update_business(1, {"gstin": GSTIN, "pan": PAN}, actor="owner@example.com")
+        first = self.sell()
+        business.update_business(1, {"gstin": "", "pan": ""}, actor="owner@example.com")
+        second = self.sell()
+
+        self.assertEqual(billing.get_bill(first["id"])["seller"]["gstin"], GSTIN)
+        self.assertIsNone(second["seller"]["gstin"])
+        self.assertNotIn("GSTIN", bill_render.render_html(second))
+        self.assertIn(GSTIN, bill_render.render_html(billing.get_bill(first["id"])))
+
+    def test_typed_in_any_case_or_with_spaces_is_stored_tidy(self):
+        saved = business.update_business(1, {"gstin": " 27abcde 1234f1z5 ", "pan": "abcde-1234f"}, actor="owner@example.com")
+        self.assertEqual((saved["gstin"], saved["pan"]), (GSTIN, PAN))
+
+    def test_bad_numbers_are_refused_with_a_message_and_change_nothing(self):
+        for data in (
+            {"gstin": "27ABCDE1234F1Z"},                       # too short
+            {"gstin": "27ABCDE1234F1X5"},                      # no Z in position 14
+            {"gstin": "AAABCDE1234F1Z5"},                      # state code must be digits
+            {"pan": "ABCDE12345"},                             # last character must be a letter
+            {"pan": "ABCD1234FF"},
+            {"gstin": "27ABCDE1234F1Z5; DROP TABLE bills"},
+        ):
+            with self.assertRaises(business.BusinessError, msg=str(data)):
+                business.update_business(1, data, actor="owner@example.com")
+
+        self.assertIsNone(business.get_business(1)["gstin"])
+        self.assertIsNone(business.get_business(1)["pan"])
+
+    def test_the_pan_must_match_the_pan_inside_the_gstin(self):
+        with self.assertRaises(business.BusinessError):
+            business.update_business(1, {"gstin": GSTIN, "pan": "ZZZZZ9999Z"}, actor="owner@example.com")
+
+        business.update_business(1, {"gstin": GSTIN}, actor="owner@example.com")
+
+        with self.assertRaises(business.BusinessError):         # editing just the PAN is checked against the stored GSTIN
+            business.update_business(1, {"pan": "ZZZZZ9999Z"}, actor="owner@example.com")
+
+        self.assertIsNone(business.get_business(1)["pan"])
+        business.update_business(1, {"pan": PAN}, actor="owner@example.com")
+        self.assertEqual(business.get_business(1)["pan"], PAN)
+
+    def test_registration_takes_them_and_they_are_optional(self):
+        with_numbers = business.register_business("a@example.com", {**SELLER, "name": "A", "email": "a@example.com", "gstin": GSTIN, "pan": PAN})
+        without = business.register_business("b@example.com", {**SELLER, "name": "B", "email": "b@example.com"})
+
+        self.assertEqual((with_numbers["gstin"], with_numbers["pan"]), (GSTIN, PAN))
+        self.assertEqual((without["gstin"], without["pan"]), (None, None))
+
+        with self.assertRaises(business.BusinessError):
+            business.register_business("c@example.com", {**SELLER, "name": "C", "email": "c@example.com", "pan": "nope"})
+
+    def test_a_database_from_before_these_columns_is_upgraded_with_nothing_lost(self):
+        bill_before = self.sell()
+        business.update_business(1, {"gstin": GSTIN, "pan": PAN}, actor="owner@example.com")
+
+        with closing(sqlite3.connect(self.db)) as conn:         # take the columns away: the shape of the live database today
+            conn.execute("ALTER TABLE businesses DROP COLUMN gstin")
+            conn.execute("ALTER TABLE businesses DROP COLUMN pan")
+            conn.execute("ALTER TABLE bills DROP COLUMN seller_gstin")
+            conn.execute("ALTER TABLE bills DROP COLUMN seller_pan")
+            conn.commit()
+
+        upgraded = billing.get_bill(bill_before["id"])          # reconnecting adds the columns back
+        self.assertIsNone(upgraded["seller"]["gstin"])
+        self.assertEqual(upgraded["total_paise"], bill_before["total_paise"])
+        self.assertIsNone(business.get_business(1)["gstin"])
+        self.assertEqual(business.get_business(1)["name"], "Nikki Hansi Spares")
+
+        business.update_business(1, {"gstin": GSTIN}, actor="owner@example.com")
+        self.assertEqual(self.sell()["seller"]["gstin"], GSTIN)
+
+    def test_the_terms_heading_is_not_printed_when_there_are_no_terms(self):
+        business.update_business(1, {"terms": ""}, actor="owner@example.com")
+        bill = self.sell()
+
+        self.assertNotIn("TERMS", bill_render.render_html(bill))
+        self.assertNotIn("TERMS", self.pdf_text(bill))
+
+
 if __name__ == "__main__":
     unittest.main()

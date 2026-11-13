@@ -3552,6 +3552,8 @@
       field("state", "State", { max: 80 }), field("postal_code", "PIN / postal code", { max: 12 })));
     gateEl.appendChild(field("phone", "Phone", { type: "tel", max: 20, autocomplete: "tel" }));
     gateEl.appendChild(field("email", "Business email", { type: "email", max: 254, value: email || "" }));
+    gateEl.appendChild(field("gstin", "GSTIN (optional)", { max: 20, autocomplete: "off" }));
+    gateEl.appendChild(field("pan", "PAN (optional)", { max: 12, autocomplete: "off" }));
     gateEl.appendChild(errorEl);
 
     const submit = mk("button", { class: "btn primary", type: "button", text: "Submit for approval" });
@@ -4088,6 +4090,8 @@
     bizBody.appendChild(mk("div", { class: "field-row" }, field("state", "State", { max: 80 }), field("postal_code", "PIN / postal code", { max: 12 })));
     bizBody.appendChild(field("phone", "Phone", { type: "tel", max: 20 }));
     bizBody.appendChild(field("email", "Business email", { type: "email", max: 254 }));
+    bizBody.appendChild(field("gstin", "GSTIN (optional, printed on the bill if filled)", { max: 20 }));
+    bizBody.appendChild(field("pan", "PAN (optional, printed on the bill if filled)", { max: 12 }));
     bizBody.appendChild(mk("div", { class: "field-row" },
       field("bill_prefix", "Bill number prefix (e.g. INV)", { max: 8 }),
       field("default_tax_rate", "Default tax rate (%)", { type: "number", step: "any" })));

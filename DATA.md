@@ -67,6 +67,9 @@ All added to `inventory.db` in place on first start (see
 `agent/inventory_db.py`); none of them is ever dropped or rewritten.
 
 - `businesses` (id, name, street, city, state, postal_code, phone, email,
+  `gstin` and `pan` (both optional, upper case; GSTIN is checked against the
+  15-character format, PAN against the 10-character one, and the PAN inside
+  the GSTIN must match the PAN; added later by `ensure_columns`),
   `status` = `pending` / `active` / `rejected` / `suspended`, `bill_prefix`
   (default `INV`), `default_tax_rate`, `terms`, created_by, created_at,
   decided_by, decided_at, decision_note). Row 1 is the original shop, created
@@ -86,7 +89,8 @@ All added to `inventory.db` in place on first start (see
   (`<prefix>-<5 digits>`, unique per business), request_id (unique per
   business, makes a retry return the same bill), created_at, created_by, a
   **copy of the seller details** as they were (seller_name, street, city line,
-  phone, email, terms), the buyer's name / phone / address (all optional,
+  phone, email, `seller_gstin`, `seller_pan` (NULL when the business had none,
+  and on bills made before they existed), terms), the buyer's name / phone / address (all optional,
   personal data; they exist **only here**), `currency` (`INR`) and the money
   columns in whole paise: `gross_paise` (before discounts), `discount_paise`,
   `subtotal_paise` (gross minus discounts), `tax_rate` (percent),

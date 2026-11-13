@@ -145,10 +145,13 @@ nothing changes for them. Other businesses:
   last admin can't be removed, and addresses on the server allowlist can't be
   added to a business (they are the original shop's). Each change is written to
   the append-only `business_audit` table.
-- **Business details** (name, street, city, state, PIN, phone, email, bill
-  number prefix, default tax rate, terms) are edited by the admin in Business >
-  Details. They are printed on every bill; bills already made keep the details
-  they were made with. Until name, address and phone are filled in, a bill
+- **Business details** (name, street, city, state, PIN, phone, email, GSTIN,
+  PAN, bill number prefix, default tax rate, terms) are edited by the admin in
+  Business > Details. They are printed on every bill; bills already made keep
+  the details they were made with. GSTIN and PAN are optional and checked for
+  the right shape (and for the PAN inside the GSTIN agreeing with the PAN);
+  a detail the business doesn't have is not printed at all, no label and no
+  blank line. Until name, address and phone are filled in, a bill
   can't be made. For business 1 fill them in once after the update.
 
 **Making a bill.** Say or type "record a sale" (or tap **Sale** in the header):
@@ -263,8 +266,8 @@ POST   /chat                  {"message": "..."} -> {"reply", "status", "run_id"
                               ui_action {"type": "open_sale"} opens the sale panel; nothing is recorded
 GET    /business/me           the caller's business (+ editable details for its admin) / can_register
 POST   /business/register     the registration form -> a pending business (needs ALLOW_BUSINESS_REGISTRATION=1)
-POST   /business/update       {name, street, city, state, postal_code, phone, email, bill_prefix,
-                              default_tax_rate, terms} business admin only
+POST   /business/update       {name, street, city, state, postal_code, phone, email, gstin, pan,
+                              bill_prefix, default_tax_rate, terms} business admin only
 GET    /business/members      business admin only
 POST   /business/members/add     {"email", "role": "operator"|"admin"} business admin only
 POST   /business/members/remove  {"email"} business admin only

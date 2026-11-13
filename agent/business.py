@@ -30,11 +30,15 @@ MAX_BUSINESSES_PER_PERSON = 3
 EMAIL_PATTERN = re.compile(r"^[^@\s,;<>\"']{1,64}@[^@\s,;<>\"']{1,190}\.[A-Za-z]{2,}$")
 PHONE_PATTERN = re.compile(r"^[0-9+()\-\s]{6,20}$")
 PREFIX_PATTERN = re.compile(r"^[A-Z0-9]{1,8}$")
+# India's tax registration numbers. GSTIN: 2-digit state code, the holder's
+# PAN (10 characters), an entity number, a fixed Z and a check character.
+GSTIN_PATTERN = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+PAN_PATTERN = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
 
 # Editable by a business admin. status/created_by/ids are not.
 PROFILE_FIELDS = (
     "name", "street", "city", "state", "postal_code", "phone", "email",
-    "bill_prefix", "default_tax_rate", "terms",
+    "gstin", "pan", "bill_prefix", "default_tax_rate", "terms",
 )
 
 
@@ -108,6 +112,29 @@ def clean_profile(data, partial=False):
         raw = data.get("email")
         out["email"] = normalize_email(raw) if (raw or not partial) else None
 
+    # Optional tax numbers. Typed in any case or with spaces; stored upper
+    # case without spaces. Left blank (or cleared) they are simply not printed.
+    for key, label, pattern, example in (
+        ("gstin", "GSTIN", GSTIN_PATTERN, "27ABCDE1234F1Z5"),
+        ("pan", "PAN", PAN_PATTERN, "ABCDE1234F"),
+    ):
+        if partial and key not in data:
+            continue
+
+        raw = data.get(key)
+        value = re.sub(r"[\s\-]", "", raw).upper() if isinstance(raw, str) else ""
+
+        if value and not pattern.match(value):
+            raise BusinessError(f"{label} doesn't look right. It should look like {example}.")
+
+        out[key] = value or None
+
+    # A GSTIN contains its holder's PAN (characters 3 to 12), so when both
+    # are given they must agree. (update_business also checks an edit of just
+    # one of them against the one already stored.)
+    if out.get("gstin") and out.get("pan") and out["gstin"][2:12] != out["pan"]:
+        raise BusinessError("The PAN doesn't match the PAN inside the GSTIN. Check both.")
+
     if "bill_prefix" in data:
         prefix = (data.get("bill_prefix") or "INV")
         prefix = prefix.strip().upper() if isinstance(prefix, str) else ""
@@ -153,6 +180,8 @@ def _business_dict(row):
         "postal_code": row["postal_code"],
         "phone": row["phone"],
         "email": row["email"],
+        "gstin": row["gstin"],
+        "pan": row["pan"],
         "status": row["status"],
         "bill_prefix": row["bill_prefix"],
         "default_tax_rate": row["default_tax_rate"],
@@ -272,11 +301,12 @@ def register_business(owner_email, data, env_allowed=()):
 
             cursor = conn.execute(
                 "INSERT INTO businesses (name, street, city, state, postal_code, phone, email, "
-                "status, bill_prefix, default_tax_rate, terms, created_by, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
+                "gstin, pan, status, bill_prefix, default_tax_rate, terms, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)",
                 (
                     fields["name"], fields["street"], fields["city"], fields.get("state"),
                     fields.get("postal_code"), fields["phone"], fields["email"],
+                    fields.get("gstin"), fields.get("pan"),
                     fields["bill_prefix"], fields["default_tax_rate"], fields.get("terms"),
                     owner, _now(),
                 ),
@@ -349,6 +379,14 @@ def update_business(business_id, data, actor):
 
     if not fields:
         raise BusinessError("Nothing to change.")
+
+    if "gstin" in fields or "pan" in fields:
+        current = get_business(business_id) or {}
+        gstin = fields["gstin"] if "gstin" in fields else current.get("gstin")
+        pan = fields["pan"] if "pan" in fields else current.get("pan")
+
+        if gstin and pan and gstin[2:12] != pan:
+            raise BusinessError("The PAN doesn't match the PAN inside the GSTIN. Check both.")
 
     assignments = ", ".join(f"{column} = ?" for column in fields)
 

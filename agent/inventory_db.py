@@ -384,6 +384,8 @@ def _ensure_schema(conn):
         )
         """
     )
+    # Tax registration numbers, both optional. Added after businesses existed.
+    ensure_columns(conn, "businesses", {"gstin": "TEXT", "pan": "TEXT"})
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS business_members (
@@ -472,6 +474,10 @@ def _ensure_schema(conn):
         )
         """
     )
+    # The seller's GSTIN / PAN as they were when the bill was made (NULL on
+    # bills made before these existed, and when the business has none).
+    # ADD COLUMN is not an UPDATE, so the immutability triggers don't apply.
+    ensure_columns(conn, "bills", {"seller_gstin": "TEXT", "seller_pan": "TEXT"})
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS bill_lines (
