@@ -22,7 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from _isolation import data_patches
+from _isolation import data_patches, use_business
 from agent import inventory_db
 from agent import responder as responder_module
 
@@ -44,6 +44,7 @@ class ChatTableRefreshTests(unittest.TestCase):
         for patch in self.patches:
             patch.start()
 
+        use_business(self)
         inventory_db.add_item("Oil Filter", category="Filters", initial_quantity=5, sale_price=150)
         inventory_db.add_item("Air Cleaner", category="Filters", initial_quantity=9)
 

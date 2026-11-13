@@ -26,7 +26,7 @@ from unittest import mock
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_DIR))
 
-from _isolation import data_patches
+from _isolation import data_patches, use_business
 
 TOKEN = "test-bearer-token"
 ARTIFACTS_DIR = PROJECT_DIR / "artifacts"
@@ -105,6 +105,7 @@ class PhotoAndPriceServerTests(unittest.TestCase):
         if self.image_dir.exists():
             shutil.rmtree(self.image_dir)
 
+        use_business(self)
         self.inventory_db.add_item("Air Cleaner", category="Filters", initial_quantity=5, cost_price=380)
         self.inventory_db.add_item("Clutch Wire", category="Cables", initial_quantity=2, cost_price=90, sale_price=140)
 

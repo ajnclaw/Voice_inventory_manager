@@ -66,9 +66,10 @@ class RunLogger:
     string instead of serializing a task list.
     """
 
-    def __init__(self, user_input, user=None, session_id=None, endpoint=None):
+    def __init__(self, user_input, user=None, session_id=None, endpoint=None, business_id=None):
         self.run_id = _new_run_id()
         self.started_at = time.time()
+        self.business_id = business_id
 
         # Who this run is for and which door it came in through ("chat",
         # "upload", "table_set_price", ...). Stamped on the trace and on
@@ -95,6 +96,7 @@ class RunLogger:
         self.trace = {
             "run_id": self.run_id,
             "user_email": user,
+            "business_id": business_id,
             "session_id": session_id,
             "endpoint": endpoint,
             "user_input": user_input,
@@ -168,6 +170,7 @@ class RunLogger:
                 item=args.get("item") or args.get("name") or args.get("query"),
                 arguments=args,
                 result_count=len(output) if isinstance(output, list) else None,
+                business_id=self.business_id,
             )
         except Exception:
             self.logger.warning("Couldn't record tool call for monitoring", exc_info=True)
@@ -231,6 +234,7 @@ class RunLogger:
             user_email=self.user,
             session_id=self.session_id,
             duration_seconds=duration,
+            business_id=self.business_id,
         )
 
     def finalize(self, status):

@@ -23,6 +23,7 @@ class ApprovalPolicy:
         "set_category",
         "set_price",
         "set_image",
+        "finalize_sale",
         "record_sale",
         "record_restock",
         "adjust_stock",

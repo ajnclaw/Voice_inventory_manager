@@ -8,6 +8,9 @@ __pycache__/
 # Real inventory data -- this is the shop's actual business records,
 # never belongs in git history.
 inventory.db
+# Copy of the database the app writes just before the one-time multi-business
+# migration (see agent/inventory_db.py) -- real data, same treatment.
+inventory.db.pre-multibusiness-*.bak
 
 # Structured run traces (see agent/logger.py) -- regenerated, not source.
 logs/

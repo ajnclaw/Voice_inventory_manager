@@ -27,7 +27,8 @@ def _parse(timestamp):
     return datetime.fromisoformat(timestamp)
 
 
-def touch(user_email, now=None, remote_addr=None, user_agent=None, idle_seconds=None):
+def touch(user_email, now=None, remote_addr=None, user_agent=None, idle_seconds=None,
+          business_id=None):
     """
     Returns the id of this user's current session, extending it, or
     starting a new one if their last activity was longer ago than the idle
@@ -45,18 +46,18 @@ def touch(user_email, now=None, remote_addr=None, user_agent=None, idle_seconds=
 
         if row is not None and now - _parse(row["last_seen_at"]) <= idle:
             conn.execute(
-                "UPDATE sessions SET last_seen_at = ? WHERE id = ?",
-                (now.isoformat(), row["id"]),
+                "UPDATE sessions SET last_seen_at = ?, business_id = COALESCE(?, business_id) WHERE id = ?",
+                (now.isoformat(), business_id, row["id"]),
             )
             return row["id"]
 
         session_id = "s_" + secrets.token_hex(6)
         conn.execute(
-            "INSERT INTO sessions (id, user_email, started_at, last_seen_at, remote_addr, user_agent) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO sessions (id, user_email, started_at, last_seen_at, remote_addr, user_agent, business_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 session_id, user_email, now.isoformat(), now.isoformat(),
-                remote_addr, (user_agent or "")[:200] or None,
+                remote_addr, (user_agent or "")[:200] or None, business_id,
             ),
         )
 

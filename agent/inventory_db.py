@@ -11,12 +11,24 @@
 # cached, materialized view (current_quantity is always just the sum of
 # that item's transactions.quantity_delta) kept in sync on every insert
 # purely as a read optimization, never as the authority.
+#
+# SEVERAL BUSINESSES share this one database. Every row of `items`,
+# `transactions` and `bills` carries a business_id, and every function
+# below works on exactly ONE business: the one set for the current
+# request with business_scope() (the HTTP layer does that from who is
+# signed in -- never from anything the client sends). With no business
+# set, a function raises instead of guessing, so a code path that forgot
+# to pick one fails closed rather than reading someone else's stock.
 
+import contextvars
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from . import config
 from .config import INVENTORY_DB
+from .db_migrate import ensure_columns
 
 
 class ItemNotFound(ValueError):
@@ -27,32 +39,299 @@ class DuplicateItem(ValueError):
     pass
 
 
-def _connect():
-    conn = sqlite3.connect(INVENTORY_DB)
-    conn.row_factory = sqlite3.Row
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS items (
+class NoBusinessContext(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Which business (and which person) the current request is for
+# ---------------------------------------------------------------------------
+
+_business_var = contextvars.ContextVar("shop_business_id", default=None)
+_actor_var = contextvars.ContextVar("shop_actor", default=None)
+
+
+def _check_business_id(business_id):
+    if isinstance(business_id, bool) or not isinstance(business_id, int) or business_id < 1:
+        raise ValueError(f"Invalid business id: {business_id!r}")
+
+    return business_id
+
+
+def set_business(business_id, actor=None):
+    """Selects the business (and who is acting) for everything that follows
+    in this thread. Returns a token for reset_business()."""
+    _check_business_id(business_id)
+
+    return (_business_var.set(business_id), _actor_var.set(actor))
+
+
+def reset_business(token):
+    business_token, actor_token = token
+    _business_var.reset(business_token)
+    _actor_var.reset(actor_token)
+
+
+def clear_business():
+    """Back to "no business": the state a request must start from."""
+    _business_var.set(None)
+    _actor_var.set(None)
+
+
+@contextmanager
+def business_scope(business_id, actor=None):
+    token = set_business(business_id, actor)
+
+    try:
+        yield business_id
+    finally:
+        reset_business(token)
+
+
+def current_business_id():
+    business_id = _business_var.get()
+
+    if business_id is None:
+        raise NoBusinessContext(
+            "No business is selected for this request, so inventory can't be read."
+        )
+
+    return business_id
+
+
+def current_actor():
+    return _actor_var.get()
+
+
+# ---------------------------------------------------------------------------
+# Schema and the one-time migration of the original single-shop database
+# ---------------------------------------------------------------------------
+
+def _items_ddl(table="items"):
+    return f"""
+        CREATE TABLE {table} (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL UNIQUE,
+            business_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
             category TEXT,
             unit TEXT NOT NULL DEFAULT 'each',
             current_quantity REAL NOT NULL DEFAULT 0,
             reorder_threshold REAL,
             cost_price REAL,
             sale_price REAL,
-            created_at TEXT NOT NULL
+            created_at TEXT NOT NULL,
+            image_path TEXT,
+            UNIQUE (business_id, name)
         )
-        """
-    )
-    # items.image_path was added after the table already existed in
-    # real use -- CREATE TABLE IF NOT EXISTS doesn't retroactively add
-    # columns, so migrate explicitly. SQLite has no "ADD COLUMN IF NOT
-    # EXISTS"; catching the duplicate-column error is the standard way.
+    """
+
+
+ITEM_COLUMNS = (
+    "id", "name", "category", "unit", "current_quantity", "reorder_threshold",
+    "cost_price", "sale_price", "created_at", "image_path",
+)
+
+# Left in the database for good after the migration: the original `items`
+# rows, exactly as they were. Nothing reads it; it is the proof (and the way
+# back, see revert_to_single_shop) that the migration lost nothing.
+SNAPSHOT_TABLE = "items_premultibusiness"
+
+
+def _table_exists(conn, name):
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone() is not None
+
+
+def _columns(conn, table):
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _backup_file_before_migration(conn):
+    """
+    A consistent copy of the whole database file next to it, taken before
+    the one migration that rebuilds a table. Skipped for an in-memory or
+    empty database (nothing to lose).
+    """
+    path = INVENTORY_DB
+
     try:
+        has_rows = conn.execute("SELECT 1 FROM items LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        has_rows = False
+
+    if not has_rows or not str(path) or str(path) == ":memory:":
+        return None
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = path.with_name(f"{path.name}.pre-multibusiness-{stamp}.bak")
+    dest = sqlite3.connect(target)
+
+    try:
+        conn.backup(dest)
+    finally:
+        dest.close()
+
+    return target
+
+
+def _migrate_items_to_multi_business(conn):
+    """
+    The shop's `items` table had `name TEXT UNIQUE`, which would stop two
+    businesses from both stocking an "Oil Filter", and SQLite cannot drop a
+    column constraint in place. So the table is rebuilt once, in a single
+    transaction: ids, names, quantities and prices are copied across
+    unchanged with business_id = 1 (the existing shop), and the copy is
+    verified row for row before the old table goes away. The original rows
+    stay behind as SNAPSHOT_TABLE and a file backup is written first. The
+    `transactions` ledger is never rewritten.
+    """
+    if "image_path" not in _columns(conn, "items"):
         conn.execute("ALTER TABLE items ADD COLUMN image_path TEXT")
-    except sqlite3.OperationalError:
-        pass
+
+    _backup_file_before_migration(conn)
+
+    previous_isolation = conn.isolation_level
+    conn.isolation_level = None
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("BEGIN IMMEDIATE")
+
+    try:
+        if "business_id" in _columns(conn, "items"):
+            conn.execute("COMMIT")
+            return
+
+        columns = ", ".join(ITEM_COLUMNS)
+        old_count, old_quantity = conn.execute(
+            "SELECT COUNT(*), TOTAL(current_quantity) FROM items"
+        ).fetchone()
+        sequence = conn.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'items'"
+        ).fetchone()
+
+        conn.execute(f"DROP TABLE IF EXISTS {SNAPSHOT_TABLE}")
+        conn.execute(f"CREATE TABLE {SNAPSHOT_TABLE} AS SELECT {columns} FROM items")
+        conn.execute(_items_ddl("items_new"))
+        conn.execute(
+            f"INSERT INTO items_new (business_id, {columns}) "
+            f"SELECT ?, {columns} FROM items ORDER BY id",
+            (config.LEGACY_BUSINESS_ID,),
+        )
+
+        new_count, new_quantity = conn.execute(
+            "SELECT COUNT(*), TOTAL(current_quantity) FROM items_new"
+        ).fetchone()
+        identical = conn.execute(
+            "SELECT COUNT(*) FROM items_new n JOIN items o ON o.id = n.id "
+            "AND o.name = n.name AND o.current_quantity = n.current_quantity "
+            "AND o.unit IS n.unit AND o.category IS n.category "
+            "AND o.cost_price IS n.cost_price AND o.sale_price IS n.sale_price "
+            "AND o.image_path IS n.image_path AND o.created_at = n.created_at"
+        ).fetchone()[0]
+
+        if not (old_count == new_count == identical and old_quantity == new_quantity):
+            raise RuntimeError(
+                "Multi-business migration check failed -- the copy of `items` "
+                "does not match the original, so nothing was changed."
+            )
+
+        conn.execute("DROP TABLE items")
+        conn.execute("ALTER TABLE items_new RENAME TO items")
+
+        # Ids must never be handed out twice, even ones that were used by
+        # an item that no longer exists.
+        if sequence is not None:
+            conn.execute(
+                "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'items'",
+                (sequence[0],),
+            )
+
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.isolation_level = previous_isolation
+
+
+def revert_to_single_shop(db_path):
+    """
+    The way back (see scripts/revert_multibusiness.py). Rebuilds `items`
+    in its original shape from business 1's rows, keeping every id, so the
+    previous version of the app can run again. Refuses if any other business
+    has items (they cannot be represented in the old shape). The new tables
+    (businesses, bills, ...) are left in place: the old code ignores them.
+    """
+    conn = sqlite3.connect(db_path)
+    conn.isolation_level = None
+
+    try:
+        if "business_id" not in _columns(conn, "items"):
+            return "already in the single-shop shape"
+
+        others = conn.execute(
+            "SELECT COUNT(*) FROM items WHERE business_id != ?",
+            (config.LEGACY_BUSINESS_ID,),
+        ).fetchone()[0]
+
+        if others:
+            raise RuntimeError(
+                f"{others} item(s) belong to other businesses; they can't be "
+                "kept in the old single-shop layout. Nothing was changed."
+            )
+
+        columns = ", ".join(ITEM_COLUMNS)
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("BEGIN IMMEDIATE")
+
+        try:
+            conn.execute(
+                """
+                CREATE TABLE items_old_shape (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    category TEXT,
+                    unit TEXT NOT NULL DEFAULT 'each',
+                    current_quantity REAL NOT NULL DEFAULT 0,
+                    reorder_threshold REAL,
+                    cost_price REAL,
+                    sale_price REAL,
+                    created_at TEXT NOT NULL,
+                    image_path TEXT
+                )
+                """
+            )
+            conn.execute(
+                f"INSERT INTO items_old_shape ({columns}) SELECT {columns} FROM items ORDER BY id"
+            )
+            sequence = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'items'"
+            ).fetchone()
+            conn.execute("DROP TABLE items")
+            conn.execute("ALTER TABLE items_old_shape RENAME TO items")
+
+            if sequence is not None:
+                conn.execute(
+                    "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'items'",
+                    (sequence[0],),
+                )
+
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+        return "items restored to the single-shop layout"
+    finally:
+        conn.close()
+
+
+def _ensure_schema(conn):
+    if not _table_exists(conn, "items"):
+        conn.execute(_items_ddl("items"))
+    elif "business_id" not in _columns(conn, "items"):
+        _migrate_items_to_multi_business(conn)
+
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS transactions (
@@ -66,12 +345,190 @@ def _connect():
         )
         """
     )
+    # Added after the ledger held real rows: older rows read the default
+    # business (the original shop) and no user / bill. Additive only.
+    ensure_columns(
+        conn,
+        "transactions",
+        {
+            "business_id": f"INTEGER NOT NULL DEFAULT {config.LEGACY_BUSINESS_ID}",
+            "user_email": "TEXT",
+            "bill_id": "INTEGER",
+        },
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_transactions_business "
+        "ON transactions (business_id, created_at)"
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS businesses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            street TEXT,
+            city TEXT,
+            state TEXT,
+            postal_code TEXT,
+            phone TEXT,
+            email TEXT,
+            status TEXT NOT NULL CHECK(status IN ('pending', 'active', 'rejected', 'suspended')),
+            bill_prefix TEXT NOT NULL DEFAULT 'INV',
+            default_tax_rate REAL NOT NULL DEFAULT 0,
+            terms TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            decided_by TEXT,
+            decided_at TEXT,
+            decision_note TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS business_members (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            business_id INTEGER NOT NULL REFERENCES businesses(id),
+            email TEXT NOT NULL,
+            role TEXT NOT NULL CHECK(role IN ('admin', 'operator')),
+            added_by TEXT,
+            added_at TEXT NOT NULL,
+            removed_by TEXT,
+            removed_at TEXT
+        )
+        """
+    )
+    # One person belongs to at most one business at a time. Removing someone
+    # keeps their row (with removed_at) as history, so it is not a delete.
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_members_one_active_business "
+        "ON business_members (email) WHERE removed_at IS NULL"
+    )
+    # At most one registration waiting for approval per person.
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_one_pending_registration "
+        "ON businesses (created_by) WHERE status = 'pending'"
+    )
+
+    # Who changed which business's details or team, and when. Written in the
+    # same transaction as the change itself and never edited or removed.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS business_audit (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            business_id INTEGER NOT NULL,
+            actor TEXT,
+            action TEXT NOT NULL,
+            detail TEXT,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+
+    for action in ("UPDATE", "DELETE"):
+        conn.execute(
+            f"CREATE TRIGGER IF NOT EXISTS business_audit_no_{action.lower()} "
+            f"BEFORE {action} ON business_audit BEGIN "
+            f"SELECT RAISE(ABORT, 'the business audit trail is append-only'); END"
+        )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS bill_sequences (
+            business_id INTEGER PRIMARY KEY REFERENCES businesses(id),
+            last_number INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS bills (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            business_id INTEGER NOT NULL REFERENCES businesses(id),
+            seq INTEGER NOT NULL,
+            bill_number TEXT NOT NULL,
+            request_id TEXT,
+            created_at TEXT NOT NULL,
+            created_by TEXT,
+            seller_name TEXT NOT NULL,
+            seller_street TEXT,
+            seller_city_line TEXT,
+            seller_phone TEXT,
+            seller_email TEXT,
+            buyer_name TEXT,
+            buyer_phone TEXT,
+            buyer_address TEXT,
+            currency TEXT NOT NULL DEFAULT 'INR',
+            gross_paise INTEGER NOT NULL,
+            discount_paise INTEGER NOT NULL,
+            subtotal_paise INTEGER NOT NULL,
+            tax_rate REAL NOT NULL,
+            tax_paise INTEGER NOT NULL,
+            total_paise INTEGER NOT NULL,
+            terms TEXT,
+            UNIQUE (business_id, seq),
+            UNIQUE (business_id, bill_number),
+            UNIQUE (business_id, request_id)
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS bill_lines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            bill_id INTEGER NOT NULL REFERENCES bills(id),
+            line_no INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
+            item_name TEXT NOT NULL,
+            unit TEXT,
+            quantity REAL NOT NULL,
+            unit_price_paise INTEGER NOT NULL,
+            discount_type TEXT,
+            discount_value REAL,
+            discount_paise INTEGER NOT NULL,
+            amount_paise INTEGER NOT NULL,
+            ledger_transaction_id INTEGER,
+            UNIQUE (bill_id, line_no)
+        )
+        """
+    )
+    # A bill is a legal record: once written it is never edited or removed.
+    # A correction is a NEW entry (a restock/adjustment in the ledger and a
+    # new bill), the same way the ledger itself works.
+    for table in ("bills", "bill_lines"):
+        for action in ("UPDATE", "DELETE"):
+            conn.execute(
+                f"CREATE TRIGGER IF NOT EXISTS {table}_no_{action.lower()} "
+                f"BEFORE {action} ON {table} BEGIN "
+                f"SELECT RAISE(ABORT, 'bills are immutable: record a correction as a new entry'); END"
+            )
+
+    # The shop that existed before businesses did is business 1. Only
+    # inserted if missing, never overwritten: its details are filled in
+    # (and edited later) by its admin in the app.
+    conn.execute(
+        "INSERT OR IGNORE INTO businesses (id, name, status, created_at) "
+        "VALUES (?, ?, 'active', ?)",
+        (config.LEGACY_BUSINESS_ID, config.SHOP_BUSINESS_NAME, _now()),
+    )
+
+    conn.commit()
+
+
+def _connect():
+    conn = sqlite3.connect(INVENTORY_DB)
+    conn.row_factory = sqlite3.Row
+    _ensure_schema(conn)
     return conn
 
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
+
+# ---------------------------------------------------------------------------
+# Items (everything below is limited to the current business)
+# ---------------------------------------------------------------------------
 
 def _item_row_to_dict(row):
     return {
@@ -89,7 +546,8 @@ def _item_row_to_dict(row):
 
 def _get_item_row(conn, item_name):
     row = conn.execute(
-        "SELECT * FROM items WHERE name = ?", (item_name,)
+        "SELECT * FROM items WHERE business_id = ? AND name = ?",
+        (current_business_id(), item_name),
     ).fetchone()
 
     if row is None:
@@ -118,10 +576,11 @@ def rename_item(old_name, new_name):
     new_name = new_name.strip()
 
     with _connect() as conn:
-        _get_item_row(conn, old_name)  # raises ItemNotFound if missing
+        item_row = _get_item_row(conn, old_name)  # raises ItemNotFound if missing
 
         clash = conn.execute(
-            "SELECT id FROM items WHERE name = ?", (new_name,)
+            "SELECT id FROM items WHERE business_id = ? AND name = ?",
+            (current_business_id(), new_name),
         ).fetchone()
 
         if clash:
@@ -131,7 +590,8 @@ def rename_item(old_name, new_name):
             )
 
         conn.execute(
-            "UPDATE items SET name = ? WHERE name = ?", (new_name, old_name)
+            "UPDATE items SET name = ? WHERE id = ? AND business_id = ?",
+            (new_name, item_row["id"], current_business_id()),
         )
 
     return {"old_name": old_name, "new_name": new_name}
@@ -145,11 +605,11 @@ def set_category(item_name, category):
     rule). Quantity, price, and transaction history are untouched.
     """
     with _connect() as conn:
-        _get_item_row(conn, item_name)  # raises ItemNotFound if missing
+        item_row = _get_item_row(conn, item_name)  # raises ItemNotFound if missing
 
         conn.execute(
-            "UPDATE items SET category = ? WHERE name = ?",
-            (category, item_name),
+            "UPDATE items SET category = ? WHERE id = ? AND business_id = ?",
+            (category, item_row["id"], current_business_id()),
         )
 
     return {"item": item_name, "category": category}
@@ -174,8 +634,8 @@ def set_price(item_name, cost_price=None, sale_price=None):
         new_sale = sale_price if sale_price is not None else item_row["sale_price"]
 
         conn.execute(
-            "UPDATE items SET cost_price = ?, sale_price = ? WHERE id = ?",
-            (new_cost, new_sale, item_row["id"]),
+            "UPDATE items SET cost_price = ?, sale_price = ? WHERE id = ? AND business_id = ?",
+            (new_cost, new_sale, item_row["id"], current_business_id()),
         )
 
     return {"item": item_name, "cost_price": new_cost, "sale_price": new_sale}
@@ -190,14 +650,33 @@ def set_image(item_name, image_path):
     untouched.
     """
     with _connect() as conn:
-        _get_item_row(conn, item_name)  # raises ItemNotFound if missing
+        item_row = _get_item_row(conn, item_name)  # raises ItemNotFound if missing
 
         conn.execute(
-            "UPDATE items SET image_path = ? WHERE name = ?",
-            (image_path, item_name),
+            "UPDATE items SET image_path = ? WHERE id = ? AND business_id = ?",
+            (image_path, item_row["id"], current_business_id()),
         )
 
     return {"item": item_name, "image_path": image_path}
+
+
+def image_belongs_to_current_business(filename):
+    """
+    Whether some item of the current business uses this picture file, so
+    /product_images/ never serves one business's photo to another.
+    """
+    suffix = f"/{filename}"
+
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT image_path FROM items WHERE business_id = ? AND image_path IS NOT NULL",
+            (current_business_id(),),
+        ).fetchall()
+
+    return any(
+        row["image_path"] == filename or row["image_path"].endswith(suffix)
+        for row in rows
+    )
 
 
 def add_item(
@@ -210,9 +689,12 @@ def add_item(
     reorder_threshold=None,
     image_path=None,
 ):
+    business_id = current_business_id()
+
     with _connect() as conn:
         existing = conn.execute(
-            "SELECT id FROM items WHERE name = ?", (name,)
+            "SELECT id FROM items WHERE business_id = ? AND name = ?",
+            (business_id, name),
         ).fetchone()
 
         if existing:
@@ -226,11 +708,11 @@ def add_item(
 
         cursor = conn.execute(
             "INSERT INTO items "
-            "(name, category, unit, current_quantity, reorder_threshold, "
+            "(business_id, name, category, unit, current_quantity, reorder_threshold, "
             " cost_price, sale_price, image_path, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                name, category, unit, initial_quantity, reorder_threshold,
+                business_id, name, category, unit, initial_quantity, reorder_threshold,
                 cost_price, sale_price, image_path, created_at,
             ),
         )
@@ -240,9 +722,12 @@ def add_item(
         if initial_quantity:
             conn.execute(
                 "INSERT INTO transactions "
-                "(item_id, type, quantity_delta, unit_price, note, created_at) "
-                "VALUES (?, 'restock', ?, ?, ?, ?)",
-                (item_id, initial_quantity, cost_price, "Initial stock", created_at),
+                "(business_id, item_id, type, quantity_delta, unit_price, note, created_at, user_email) "
+                "VALUES (?, ?, 'restock', ?, ?, ?, ?, ?)",
+                (
+                    business_id, item_id, initial_quantity, cost_price,
+                    "Initial stock", created_at, current_actor(),
+                ),
             )
 
     return {
@@ -284,7 +769,10 @@ def search_items(query):
     query_collapsed = re.sub(r"\s+", "", query_lower)
 
     with _connect() as conn:
-        rows = conn.execute("SELECT * FROM items ORDER BY name").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM items WHERE business_id = ? ORDER BY name",
+            (current_business_id(),),
+        ).fetchall()
 
     matches = []
 
@@ -305,22 +793,55 @@ def search_items(query):
     return [_item_row_to_dict(row) for row in matches]
 
 
-def _apply_transaction(conn, item_row, delta, txn_type, unit_price, note, created_at):
+def suggest_items(query, limit=12):
+    """
+    Products that look like what was typed, for the guided sale panel.
+    Built on search_items: the whole phrase first, then each word on its
+    own ("12mm bolt" also surfaces "BOLT 12MM"), ranked by how many of the
+    words an item matches. Empty for a blank query.
+    """
+    query = (query or "").strip()
+
+    if not query:
+        return []
+
+    ranked = {}
+
+    # A match on the whole phrase outranks any number of single-word hits.
+    for item in search_items(query):
+        ranked[item["id"]] = [100, item]
+
+    for word in set(re.findall(r"\w+", query.lower())):
+        if len(word) < 2:
+            continue
+
+        for item in search_items(word):
+            ranked.setdefault(item["id"], [0, item])[0] += 1
+
+    ordered = sorted(ranked.values(), key=lambda e: (-e[0], e[1]["name"].lower()))
+
+    return [item for _, item in ordered[:limit]]
+
+
+def _apply_transaction(conn, item_row, delta, txn_type, unit_price, note, created_at, bill_id=None):
     new_quantity = item_row["current_quantity"] + delta
 
-    conn.execute(
+    cursor = conn.execute(
         "INSERT INTO transactions "
-        "(item_id, type, quantity_delta, unit_price, note, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (item_row["id"], txn_type, delta, unit_price, note, created_at),
+        "(business_id, item_id, type, quantity_delta, unit_price, note, created_at, user_email, bill_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            item_row["business_id"], item_row["id"], txn_type, delta, unit_price,
+            note, created_at, current_actor(), bill_id,
+        ),
     )
 
     conn.execute(
-        "UPDATE items SET current_quantity = ? WHERE id = ?",
-        (new_quantity, item_row["id"]),
+        "UPDATE items SET current_quantity = ? WHERE id = ? AND business_id = ?",
+        (new_quantity, item_row["id"], item_row["business_id"]),
     )
 
-    return new_quantity
+    return new_quantity, cursor.lastrowid
 
 
 def record_sale(item_name, quantity, unit_price=None, note=None):
@@ -337,7 +858,7 @@ def record_sale(item_name, quantity, unit_price=None, note=None):
                 f"If the stock count itself is wrong, use adjust_stock instead."
             )
 
-        new_quantity = _apply_transaction(
+        new_quantity, _ = _apply_transaction(
             conn, item_row, -quantity, "sale", unit_price, note, _now(),
         )
 
@@ -356,7 +877,7 @@ def record_restock(item_name, quantity, unit_cost=None, note=None):
     with _connect() as conn:
         item_row = _get_item_row(conn, item_name)
 
-        new_quantity = _apply_transaction(
+        new_quantity, _ = _apply_transaction(
             conn, item_row, quantity, "restock", unit_cost, note, _now(),
         )
 
@@ -397,9 +918,9 @@ def check_stock(item_name, recent_transactions=5):
         item_row = _get_item_row(conn, item_name)
 
         rows = conn.execute(
-            "SELECT * FROM transactions WHERE item_id = ? "
+            "SELECT * FROM transactions WHERE item_id = ? AND business_id = ? "
             "ORDER BY created_at DESC LIMIT ?",
-            (item_row["id"], recent_transactions),
+            (item_row["id"], current_business_id(), recent_transactions),
         ).fetchall()
 
     return {
@@ -419,7 +940,10 @@ def check_stock(item_name, recent_transactions=5):
 
 def list_inventory():
     with _connect() as conn:
-        rows = conn.execute("SELECT * FROM items ORDER BY category, name").fetchall()
+        rows = conn.execute(
+            "SELECT * FROM items WHERE business_id = ? ORDER BY category, name",
+            (current_business_id(),),
+        ).fetchall()
 
     return [_item_row_to_dict(row) for row in rows]
 
@@ -440,7 +964,8 @@ def refresh_items(items):
 
     with _connect() as conn:
         rows = conn.execute(
-            f"SELECT * FROM items WHERE id IN ({','.join('?' * len(ids))})", ids
+            f"SELECT * FROM items WHERE business_id = ? AND id IN ({','.join('?' * len(ids))})",
+            [current_business_id(), *ids],
         ).fetchall()
 
     fresh = {row["id"]: _item_row_to_dict(row) for row in rows}
@@ -498,8 +1023,9 @@ def inventory_overview():
 def list_low_stock():
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT * FROM items WHERE reorder_threshold IS NOT NULL "
-            "AND current_quantity <= reorder_threshold ORDER BY name"
+            "SELECT * FROM items WHERE business_id = ? AND reorder_threshold IS NOT NULL "
+            "AND current_quantity <= reorder_threshold ORDER BY name",
+            (current_business_id(),),
         ).fetchall()
 
     return [_item_row_to_dict(row) for row in rows]
@@ -515,10 +1041,10 @@ def sales_report(since_iso):
     with _connect() as conn:
         rows = conn.execute(
             "SELECT t.*, i.name as item_name FROM transactions t "
-            "JOIN items i ON i.id = t.item_id "
-            "WHERE t.type = 'sale' AND t.created_at >= ? "
+            "JOIN items i ON i.id = t.item_id AND i.business_id = t.business_id "
+            "WHERE t.business_id = ? AND t.type = 'sale' AND t.created_at >= ? "
             "ORDER BY t.created_at",
-            (since_iso,),
+            (current_business_id(), since_iso),
         ).fetchall()
 
     total_quantity = 0

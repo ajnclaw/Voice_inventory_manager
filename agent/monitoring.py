@@ -131,6 +131,10 @@ def _connect():
         },
     )
     ensure_columns(conn, "import_outcomes", {"user_email": "TEXT", "session_id": "TEXT"})
+    # Which business the activity was for (several businesses share the app).
+    # Older rows read NULL; those all belong to the original shop.
+    for table in ("request_outcomes", "tool_calls", "sessions"):
+        ensure_columns(conn, table, {"business_id": "INTEGER"})
     return conn
 
 
@@ -157,14 +161,15 @@ def record_auth_failure(path, remote_addr=None, status_code=401, email=None):
 
 
 def record_request_outcome(
-    endpoint, status, user_email=None, session_id=None, run_id=None, duration_seconds=None
+    endpoint, status, user_email=None, session_id=None, run_id=None, duration_seconds=None,
+    business_id=None,
 ):
     with _connect() as conn:
         conn.execute(
             "INSERT INTO request_outcomes "
-            "(endpoint, status, created_at, user_email, session_id, run_id, duration_seconds) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (endpoint, status, _now(), user_email, session_id, run_id, duration_seconds),
+            "(endpoint, status, created_at, user_email, session_id, run_id, duration_seconds, business_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (endpoint, status, _now(), user_email, session_id, run_id, duration_seconds, business_id),
         )
 
 
@@ -202,6 +207,7 @@ def record_tool_call(
     item=None,
     arguments=None,
     result_count=None,
+    business_id=None,
 ):
     """
     One row per tool execution, whichever door it came through (a chat
@@ -217,14 +223,14 @@ def record_tool_call(
         conn.execute(
             "INSERT INTO tool_calls "
             "(run_id, user_email, session_id, endpoint, tool_name, success, denied, "
-            "error, duration_seconds, item, arguments, result_count, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "error, duration_seconds, item, arguments, result_count, created_at, business_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run_id, user_email, session_id, endpoint, tool_name,
                 1 if success else 0, 1 if denied else 0,
                 _clip(error, MAX_ERROR_CHARS), duration_seconds,
                 _clip(item, 200), _clip(arguments, MAX_ARGUMENTS_CHARS),
-                result_count, _now(),
+                result_count, _now(), business_id,
             ),
         )
 

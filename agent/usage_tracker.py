@@ -37,25 +37,28 @@ def _connect():
     ensure_columns(
         conn,
         "llm_calls",
-        {"user_email": "TEXT", "session_id": "TEXT", "duration_seconds": "REAL"},
+        {
+            "user_email": "TEXT", "session_id": "TEXT", "duration_seconds": "REAL",
+            "business_id": "INTEGER",
+        },
     )
     return conn
 
 
 def record_call(
     run_id, component, model, prompt_tokens, completion_tokens, cost_usd,
-    user_email=None, session_id=None, duration_seconds=None,
+    user_email=None, session_id=None, duration_seconds=None, business_id=None,
 ):
     with _connect() as conn:
         conn.execute(
             "INSERT INTO llm_calls "
             "(run_id, component, model, prompt_tokens, completion_tokens, cost_usd, "
-            "created_at, user_email, session_id, duration_seconds) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "created_at, user_email, session_id, duration_seconds, business_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 run_id, component, model, prompt_tokens, completion_tokens,
                 cost_usd, datetime.now(timezone.utc).isoformat(),
-                user_email, session_id, duration_seconds,
+                user_email, session_id, duration_seconds, business_id,
             ),
         )
 

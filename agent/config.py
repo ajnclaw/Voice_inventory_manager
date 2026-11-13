@@ -81,6 +81,25 @@ ADMIN_GOOGLE_EMAILS = admin_emails(
 )
 ADMIN_ENABLED = GOOGLE_AUTH_ENABLED and bool(ADMIN_GOOGLE_EMAILS)
 
+# Several businesses can share this app (see agent/business.py). The shop
+# that existed before that is business number 1: everyone on
+# ALLOWED_GOOGLE_EMAILS belongs to it (the people in ADMIN_GOOGLE_EMAILS as its
+# admins), and so does the shared bearer token. Operators of every other
+# business are managed inside the app by that business's admin.
+LEGACY_BUSINESS_ID = 1
+
+# Name shown on bills until the shop's admin fills in the business details.
+SHOP_BUSINESS_NAME = os.environ.get("SHOP_BUSINESS_NAME", "").strip() or "My Shop"
+
+# Registration of NEW businesses. Off by default (fails closed: only the
+# server's allowlist and operators a business admin has added can sign in).
+# When on, any verified Google account may sign in and submit the
+# registration form, but the business stays "pending", with no access to
+# any inventory, until a system admin approves it in /admin.
+ALLOW_BUSINESS_REGISTRATION = os.environ.get(
+    "ALLOW_BUSINESS_REGISTRATION", ""
+).strip().lower() in ("1", "true", "yes", "on")
+
 # A "session" is a run of one user's activity with no gap longer than
 # this. The signed cookie itself lives for SESSION_TTL_DAYS, far too long
 # to mean "one sitting", so sessions are tracked server-side (see

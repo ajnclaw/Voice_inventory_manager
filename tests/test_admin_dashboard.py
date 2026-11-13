@@ -29,7 +29,7 @@ from unittest import mock
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_DIR))
 
-from _isolation import data_patches
+from _isolation import data_patches, use_business
 from agent import admin_metrics, config, google_auth, inventory_db, monitoring, sessions, usage_tracker
 from agent.db_migrate import ensure_columns
 from agent.llm_client import AttrDict
@@ -62,6 +62,7 @@ class TempDataCase(unittest.TestCase):
         self.patches = data_patches(self.tmp)
         for patch in self.patches:
             patch.start()
+        use_business(self)
         self.usage_db = self.tmp / "usage.db"
         self.monitoring_db = self.tmp / "monitoring.db"
         self.transcript = self.tmp / "transcripts.jsonl"
@@ -680,6 +681,7 @@ class AdminServerTests(unittest.TestCase):
             (self.tmp / name).unlink(missing_ok=True)
         for trace in (self.tmp / "logs").glob("*.json"):
             trace.unlink()
+        use_business(self)
 
     # -- helpers ------------------------------------------------------------
 

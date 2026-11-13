@@ -51,6 +51,7 @@ from agent.compactor import compact_history
 from agent.config import (
     ADMIN_GOOGLE_EMAILS,
     AGENT_API_TOKEN,
+    ALLOW_BUSINESS_REGISTRATION,
     ALLOWED_GOOGLE_EMAILS,
     DEFAULT_MODEL,
     GOOGLE_AUTH_ENABLED,
@@ -74,6 +75,7 @@ from agent.import_extractor import (
     extract_from_pdf,
     extract_from_text,
 )
+from agent import bill_render, billing, business, inventory_db
 from agent.inventory_db import inventory_overview
 from agent.logger import RunLogger
 from agent import admin_metrics, monitoring, sessions
@@ -256,7 +258,55 @@ class Handler(BaseHTTPRequestHandler):
         value = cookie_value(self.headers.get("Cookie", ""), SESSION_COOKIE)
         email = read_session(value, SESSION_SECRET)
 
-        return email if email_allowed(email, ALLOWED_GOOGLE_EMAILS) else None
+        return email if self._sign_in_allowed(email) else None
+
+    @staticmethod
+    def _sign_in_allowed(email):
+        """
+        May this address hold a session at all? Yes if it is on the server's
+        allowlist (the original shop), is an active member of a business, or --
+        only when registration is switched on -- is any verified Google
+        account, which can then do nothing but fill in the registration form
+        (see _require_auth: no business, no data).
+        """
+        if not email:
+            return False
+
+        if email_allowed(email, ALLOWED_GOOGLE_EMAILS):
+            return True
+
+        if business.membership_for(email) is not None:
+            return True
+
+        return bool(ALLOW_BUSINESS_REGISTRATION)
+
+    def _membership(self):
+        """
+        Which business the caller works for, from the server's own records
+        (never from anything in the request). Cookie wins over the bearer
+        token, like _identity; the token is the original shop's.
+        """
+        email = self._session_email()
+
+        if email is not None:
+            return business.membership_for(email, ALLOWED_GOOGLE_EMAILS, ADMIN_GOOGLE_EMAILS)
+
+        return business.legacy_membership() if self._bearer_ok() else None
+
+    # The business the current request acts for (None until _require_auth
+    # has resolved it) and the caller's role in it.
+    business_id = None
+    business_role = None
+
+    def handle_one_request(self):
+        # Nothing about a business may survive from one request to the
+        # next: each starts with none selected and ends the same way.
+        inventory_db.clear_business()
+
+        try:
+            super().handle_one_request()
+        finally:
+            inventory_db.clear_business()
 
     def _authorized(self):
         """
@@ -329,10 +379,41 @@ class Handler(BaseHTTPRequestHandler):
         """
         return GOOGLE_AUTH_ENABLED and self._session_email() in ADMIN_GOOGLE_EMAILS
 
-    def _require_auth(self):
+    def _require_auth(self, need_business=True):
+        """
+        Authenticates the caller and picks THE business the rest of the
+        request works on: the one the server's records say they belong to.
+        With need_business (every data route) a caller with no business, or
+        whose business isn't approved/active, is refused with 403 before any
+        handler runs -- so a signed-in stranger (registration open) sees
+        nothing. Only the registration routes pass need_business=False.
+        """
         if self._authorized():
             self.user = self._identity()
             self.session_id = None
+            self.business_id = None
+            self.business_role = None
+            membership = self._membership()
+
+            if membership is not None:
+                self.business_role = membership["role"]
+
+                if membership["status"] == "active":
+                    self.business_id = membership["business_id"]
+
+            if need_business and self.business_id is None:
+                if membership is None:
+                    self._send_json({"error": "no_business"}, status=403)
+                else:
+                    self._send_json(
+                        {"error": "business_not_active", "status": membership["status"]},
+                        status=403,
+                    )
+
+                return False
+
+            if self.business_id is not None:
+                inventory_db.set_business(self.business_id, actor=self.user)
 
             # Pictures are fetched in bulk and the admin pages are not shop
             # activity: neither should open or extend a session.
@@ -342,6 +423,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.user,
                         remote_addr=self.client_address[0],
                         user_agent=self.headers.get("User-Agent"),
+                        business_id=self.business_id,
                     )
                 except Exception:
                     # Session bookkeeping must never take the app down.
@@ -397,12 +479,16 @@ class Handler(BaseHTTPRequestHandler):
         self.user = self._session_email()
         return True
 
-    def _send_html(self, body_text, status=200):
+    def _send_html(self, body_text, status=200, extra_headers=()):
         body = body_text.encode("utf-8")
 
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+
+        for name, value in extra_headers:
+            self.send_header(name, value)
+
         # Without this, mobile Chrome has repeatedly served a stale
         # cached copy of this page after a real update on the server --
         # confirmed twice during development. This is a single-owner
@@ -463,11 +549,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(payload)
             return
 
+        # Which business the signed-in person works for (if any), for the
+        # page to choose between the app, the registration form and a
+        # "waiting for approval" note. Registration is the one thing a
+        # signed-in person with no business may do, so this route and
+        # POST /business/register don't demand one.
+        if url.path == "/business/me" and self.command == "GET":
+            if self._require_auth(need_business=False):
+                self._handle_business_me()
+
+            return
+
         if not self._require_auth():
             return
 
         if self.path.startswith("/product_images/"):
             self._handle_product_image()
+            return
+
+        if self._route_business_get(url):
             return
 
         # These three show EVERY user's activity (all conversations, all
@@ -507,12 +607,301 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send_json({"error": "not found"}, status=404)
 
+    # ------------------------------------------------------------------
+    # Businesses, the guided sale and bills. Every handler below runs
+    # after _require_auth has fixed self.business_id from the server's own
+    # records; none of them reads a business id from the request.
+    # ------------------------------------------------------------------
+
+    BILL_PATH = re.compile(r"^/bills/(\d{1,12})(?:/(view|pdf))?$")
+
+    def _is_business_admin(self):
+        return self.business_role == business.ROLE_ADMIN
+
+    def _require_business_admin(self):
+        if not self._is_business_admin():
+            self._send_json({"error": "forbidden"}, status=403)
+            return False
+
+        return True
+
+    def _business_payload(self):
+        """The caller's business as the page needs it. Admins also get the
+        details they can edit; operators just what they need to sell."""
+        membership = self._membership()
+
+        if membership is None:
+            return None
+
+        details = business.get_business(membership["business_id"])
+        payload = {
+            "id": details["id"], "name": details["name"], "status": details["status"],
+            "role": membership["role"], "profile_complete": business.profile_complete(details),
+            "default_tax_rate": details["default_tax_rate"], "bill_prefix": details["bill_prefix"],
+        }
+
+        if membership["role"] == business.ROLE_ADMIN:
+            payload["details"] = details
+
+        return payload
+
+    def _handle_business_me(self):
+        self._send_json({
+            "email": self.user,
+            "business": self._business_payload(),
+            "can_register": bool(
+                self._session_email() is not None
+                and self._membership() is None
+                and ALLOW_BUSINESS_REGISTRATION
+            ),
+        })
+
+    def _route_business_get(self, url):
+        """GET routes of the business / sale / bills features. True if handled."""
+        path = url.path
+        query = parse_qs(url.query)
+
+        if path == "/business/members":
+            if self._require_business_admin():
+                self._send_json({
+                    "members": business.list_members(
+                        self.business_id, ALLOWED_GOOGLE_EMAILS, ADMIN_GOOGLE_EMAILS
+                    ),
+                })
+
+            return True
+
+        if path == "/sale/config":
+            self._send_json({"business": self._business_payload()})
+            return True
+
+        if path == "/sale/search":
+            term = (query.get("q") or [""])[0][:100]
+            items = inventory_db.suggest_items(term)
+            self._send_json({"items": [
+                {
+                    "id": item["id"], "name": item["name"], "category": item["category"],
+                    "unit": item["unit"], "current_quantity": item["current_quantity"],
+                    "sale_price": item["sale_price"],
+                }
+                for item in items
+            ]})
+            return True
+
+        if path == "/bills":
+            try:
+                offset = int((query.get("offset") or ["0"])[0])
+            except ValueError:
+                offset = 0
+
+            self._send_json({"bills": billing.list_bills(limit=50, offset=offset)})
+            return True
+
+        match = self.BILL_PATH.match(path)
+
+        if match:
+            self._handle_bill(int(match.group(1)), match.group(2))
+            return True
+
+        return False
+
+    def _handle_bill(self, bill_id, view):
+        # Same answer whether the bill doesn't exist or belongs to another
+        # business: get_bill only looks inside the caller's own.
+        bill = billing.get_bill(bill_id)
+
+        if bill is None:
+            self._send_json({"error": "not found"}, status=404)
+            return
+
+        if view is None:
+            self._send_json(bill)
+        elif view == "view":
+            body = bill_render.render_html(bill, pdf_url=f"/bills/{bill_id}/pdf")
+            self._send_html(
+                body,
+                extra_headers=[(
+                    "Content-Security-Policy",
+                    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:",
+                )],
+            )
+        else:
+            data = bill_render.render_pdf(bill)
+            name = re.sub(r"[^A-Za-z0-9_.-]", "_", bill["bill_number"])
+
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'inline; filename="{name}.pdf"')
+            self.send_header("Cache-Control", "private, no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+    def _route_business_post(self):
+        """POST routes of the business / sale features. True if handled."""
+        if self.path == "/business/update":
+            if self._require_business_admin():
+                self._handle_business_update()
+
+            return True
+
+        if self.path in ("/business/members/add", "/business/members/remove"):
+            if self._require_business_admin():
+                self._handle_members(add=self.path.endswith("/add"))
+
+            return True
+
+        if self.path == "/sale/finalize":
+            self._handle_sale_finalize()
+            return True
+
+        return False
+
+    def _json_or_400(self):
+        try:
+            body = self._read_json_body()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+            self._send_json({"error": "invalid JSON body"}, status=400)
+            return None
+
+        if not isinstance(body, dict):
+            self._send_json({"error": "invalid JSON body"}, status=400)
+            return None
+
+        return body
+
+    def _handle_business_register(self):
+        # A real Google identity is needed (the shared token is not a
+        # person), and anyone who already belongs to a business can't.
+        email = self._session_email()
+
+        if email is None:
+            self._send_json({"error": "forbidden"}, status=403)
+            return
+
+        if not ALLOW_BUSINESS_REGISTRATION:
+            self._send_json({"error": "Registering a new business isn't open on this server."}, status=403)
+            return
+
+        if int(self.headers.get("Content-Length", 0)) > 16384:
+            self._send_json({"error": "request too large"}, status=413)
+            return
+
+        body = self._json_or_400()
+
+        if body is None:
+            return
+
+        try:
+            registered = business.register_business(email, body, env_allowed=ALLOWED_GOOGLE_EMAILS)
+        except business.BusinessError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+            return
+
+        monitoring.record_request_outcome(
+            "business_register", "completed", user_email=self.user, session_id=self.session_id,
+        )
+        self._send_json({"business": {
+            "id": registered["id"], "name": registered["name"], "status": registered["status"],
+        }}, status=201)
+
+    def _handle_business_update(self):
+        body = self._json_or_400()
+
+        if body is None:
+            return
+
+        try:
+            updated = business.update_business(self.business_id, body, actor=self.user)
+        except business.BusinessError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+            return
+
+        self._send_json({"business": updated})
+
+    def _handle_members(self, add):
+        body = self._json_or_400()
+
+        if body is None:
+            return
+
+        try:
+            if add:
+                result = business.add_member(
+                    self.business_id, body.get("email"), body.get("role") or business.ROLE_OPERATOR,
+                    actor=self.user, env_allowed=ALLOWED_GOOGLE_EMAILS,
+                )
+            else:
+                result = business.remove_member(
+                    self.business_id, body.get("email"), actor=self.user,
+                    env_admins=ADMIN_GOOGLE_EMAILS,
+                )
+        except business.BusinessError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+            return
+
+        self._send_json(result)
+
+    def _handle_sale_finalize(self):
+        """
+        The guided sale panel's Finalize/Done. The browser sends the lines
+        the person built (item ids, quantities, prices, discounts), the tax
+        rate and the optional buyer; billing.finalize_sale re-prices and
+        re-checks everything and writes the bill, the ledger entries and the
+        stock reduction in one transaction. Goes through tool_manager like
+        every other write (logged, approval-checked), with the buyer's
+        details redacted from everything that is written down about the call.
+        """
+        if int(self.headers.get("Content-Length", 0)) > 262144:
+            self._send_json({"error": "request too large"}, status=413)
+            return
+
+        body = self._json_or_400()
+
+        if body is None:
+            return
+
+        # Deliberately not the buyer's name or anything typed by them.
+        run_logger = RunLogger(
+            "[guided sale: finalize]",
+            user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint="sale_finalize",
+        )
+        responder.tool_manager.set_logger(run_logger)
+
+        result = responder.tool_manager.execute("finalize_sale", {
+            "lines": body.get("lines"),
+            "tax_rate": body.get("tax_rate"),
+            "buyer": body.get("buyer"),
+            "request_id": body.get("request_id"),
+        })
+
+        ok = bool(result.get("success"))
+        run_logger.finalize("completed" if ok else "failed")
+        monitoring.record_request_outcome(
+            "sale_finalize", "completed" if ok else "failed",
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
+            run_id=run_logger.run_id, duration_seconds=run_logger.trace["duration_seconds"],
+        )
+
+        if not ok:
+            self._send_json({"error": result.get("error") or "failed"}, status=400)
+            return
+
+        bill = result["output"]
+        self._send_json({
+            "bill": bill,
+            "view_url": f"/bills/{bill['bill_id']}/view",
+            "pdf_url": f"/bills/{bill['bill_id']}/pdf",
+        }, status=200 if bill.get("already_created") else 201)
+
     def _handle_auth_google(self):
         """
         Exchanges a Google ID token (from the sign-in button) for this
         app's own session cookie -- if, and only if, the verified email is
-        on the allowlist. Public by necessity (it's how you sign in), so
-        the body is size-capped and every failure is recorded.
+        on the allowlist, belongs to a business's team, or registration is
+        open. Public by necessity (it's how you sign in), so the body is
+        size-capped and every failure is recorded.
         """
         if not GOOGLE_AUTH_ENABLED:
             self._send_json({"error": "Google sign-in is not configured"}, status=503)
@@ -540,7 +929,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "couldn't reach Google to verify sign-in"}, status=502)
             return
 
-        if not email_allowed(email, ALLOWED_GOOGLE_EMAILS):
+        if not self._sign_in_allowed(email):
             monitoring.record_auth_failure(
                 self.path, self.client_address[0], status_code=403, email=email
             )
@@ -581,7 +970,25 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
 
+        # System admin's decision on a pending business (approve / reject /
+        # suspend / reactivate). Not a shop route: _require_admin applies the
+        # same CSRF-header rule as every cookie-authenticated write.
+        if self.path == "/admin/api/business/decide":
+            if self._require_admin():
+                self._handle_business_decide()
+
+            return
+
+        if self.path == "/business/register":
+            if self._require_auth(need_business=False):
+                self._handle_business_register()
+
+            return
+
         if not self._require_auth():
+            return
+
+        if self._route_business_post():
             return
 
         if self.path == "/chat":
@@ -636,13 +1043,15 @@ class Handler(BaseHTTPRequestHandler):
         history = histories.get(self.user, [])
 
         run_logger = RunLogger(
-            user_input, user=self.user, session_id=self.session_id, endpoint="chat"
+            user_input, user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint="chat"
         )
         responder.set_logger(run_logger)
 
         image_path = None
         items = None
         pending_new_item = None
+        ui_action = None
 
         try:
             result = responder.respond(user_input, history=history)
@@ -650,6 +1059,7 @@ class Handler(BaseHTTPRequestHandler):
             image_path = result.get("image_path")
             items = result.get("items")
             pending_new_item = result.get("pending_new_item")
+            ui_action = result.get("ui_action")
             status = "completed"
         except Exception as exc:
             reply = f"Something went wrong: {exc}"
@@ -659,7 +1069,7 @@ class Handler(BaseHTTPRequestHandler):
         latency = run_logger.trace["duration_seconds"]
         monitoring.record_request_outcome(
             "chat", status,
-            user_email=self.user, session_id=self.session_id,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
             run_id=run_logger.run_id, duration_seconds=latency,
         )
 
@@ -678,6 +1088,7 @@ class Handler(BaseHTTPRequestHandler):
             run_logger.trace["total_cost_usd"],
             user=self.user,
             session_id=self.session_id,
+            business_id=self.business_id,
             run_id=run_logger.run_id,
             latency_seconds=latency,
             input_mode=input_mode,
@@ -702,6 +1113,7 @@ class Handler(BaseHTTPRequestHandler):
                 else None,
                 "items": _serialize_item_list(items),
                 "pending_new_item": pending_new_item,
+                "ui_action": ui_action,
             }
         )
 
@@ -721,8 +1133,15 @@ class Handler(BaseHTTPRequestHandler):
 
         who = {"allowed_emails": ALLOWED_GOOGLE_EMAILS, "admin_emails": ADMIN_GOOGLE_EMAILS}
 
-        if path == "/admin/api/overview":
-            self._send_json(admin_metrics.overview(days=days, **who))
+        if path == "/admin/api/businesses":
+            self._send_json({
+                "businesses": business.list_businesses(),
+                "registration_open": bool(ALLOW_BUSINESS_REGISTRATION),
+            })
+        elif path == "/admin/api/overview":
+            overview = admin_metrics.overview(days=days, **who)
+            self._label_users_with_business(overview.get("users", []))
+            self._send_json(overview)
         elif path == "/admin/api/user":
             email = (query.get("email") or [""])[0]
 
@@ -747,6 +1166,46 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send_json({"error": "not found"}, status=404)
 
+    @staticmethod
+    def _label_users_with_business(rows):
+        """Adds the name of the business each user row belongs to (today's
+        membership, from the server's own records) for the dashboard."""
+        names = business.business_names()
+
+        for row in rows:
+            email = row.get("email") or ""
+
+            if email == BEARER_USER:
+                member = business.legacy_membership()
+            elif "@" in email:
+                member = business.membership_for(email, ALLOWED_GOOGLE_EMAILS, ADMIN_GOOGLE_EMAILS)
+            else:
+                member = None
+
+            row["business"] = names.get(member["business_id"]) if member else None
+
+    def _handle_business_decide(self):
+        body = self._json_or_400()
+
+        if body is None:
+            return
+
+        business_id = body.get("business_id")
+
+        if isinstance(business_id, bool) or not isinstance(business_id, int):
+            self._send_json({"error": "invalid 'business_id'"}, status=400)
+            return
+
+        try:
+            decided = business.decide_business(
+                business_id, body.get("decision"), actor=self.user, note=body.get("note"),
+            )
+        except business.BusinessError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+            return
+
+        self._send_json({"business": decided})
+
     def _handle_product_image(self):
         """
         Serves a product picture (see agent/pdf_images.py -- saved
@@ -767,6 +1226,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         path = IMAGE_DIR / filename
+
+        # A picture is only served to the business whose item uses it.
+        if not inventory_db.image_belongs_to_current_business(filename):
+            self._send_json({"error": "not found"}, status=404)
+            return
 
         if not path.is_file():
             self._send_json({"error": "not found"}, status=404)
@@ -810,7 +1274,8 @@ class Handler(BaseHTTPRequestHandler):
 
         run_logger = RunLogger(
             f"[upload: {filename or mime_type or 'unnamed file'}]",
-            user=self.user, session_id=self.session_id, endpoint="upload",
+            user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint="upload",
         )
 
         try:
@@ -836,7 +1301,7 @@ class Handler(BaseHTTPRequestHandler):
             run_logger.finalize("failed")
             monitoring.record_request_outcome(
                 "upload", "failed",
-                user_email=self.user, session_id=self.session_id,
+                user_email=self.user, session_id=self.session_id, business_id=self.business_id,
                 run_id=run_logger.run_id,
                 duration_seconds=run_logger.trace["duration_seconds"],
             )
@@ -851,7 +1316,7 @@ class Handler(BaseHTTPRequestHandler):
         latency = run_logger.trace["duration_seconds"]
         monitoring.record_request_outcome(
             "upload", "completed",
-            user_email=self.user, session_id=self.session_id,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
             run_id=run_logger.run_id, duration_seconds=latency,
         )
 
@@ -865,6 +1330,7 @@ class Handler(BaseHTTPRequestHandler):
             run_logger.trace["total_cost_usd"],
             user=self.user,
             session_id=self.session_id,
+            business_id=self.business_id,
             run_id=run_logger.run_id,
             latency_seconds=latency,
             kind="upload",
@@ -893,7 +1359,8 @@ class Handler(BaseHTTPRequestHandler):
 
         run_logger = RunLogger(
             "[bulk import confirm]",
-            user=self.user, session_id=self.session_id, endpoint="import_confirm",
+            user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint="import_confirm",
         )
         responder.tool_manager.set_logger(run_logger)
 
@@ -941,7 +1408,8 @@ class Handler(BaseHTTPRequestHandler):
 
         run_logger = RunLogger(
             f"[inventory table: {tool_name}]",
-            user=self.user, session_id=self.session_id, endpoint=f"table_{tool_name}",
+            user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint=f"table_{tool_name}",
         )
         responder.tool_manager.set_logger(run_logger)
 
@@ -950,7 +1418,7 @@ class Handler(BaseHTTPRequestHandler):
         run_logger.finalize("completed" if result.get("success") else "failed")
         monitoring.record_request_outcome(
             f"inventory_{tool_name}", "completed" if result.get("success") else "failed",
-            user_email=self.user, session_id=self.session_id,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
             run_id=run_logger.run_id,
             duration_seconds=run_logger.trace["duration_seconds"],
         )
@@ -1006,7 +1474,8 @@ class Handler(BaseHTTPRequestHandler):
 
         run_logger = RunLogger(
             "[inventory table: set_image]",
-            user=self.user, session_id=self.session_id, endpoint="table_set_image",
+            user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint="table_set_image",
         )
         responder.tool_manager.set_logger(run_logger)
 
@@ -1022,7 +1491,7 @@ class Handler(BaseHTTPRequestHandler):
         run_logger.finalize("completed" if result.get("success") else "failed")
         monitoring.record_request_outcome(
             "inventory_set_image", "completed" if result.get("success") else "failed",
-            user_email=self.user, session_id=self.session_id,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
             run_id=run_logger.run_id,
             duration_seconds=run_logger.trace["duration_seconds"],
         )
@@ -1054,7 +1523,8 @@ class Handler(BaseHTTPRequestHandler):
 
         run_logger = RunLogger(
             "[new item confirmed by owner]",
-            user=self.user, session_id=self.session_id, endpoint="confirm_add",
+            user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint="confirm_add",
         )
         responder.tool_manager.set_logger(run_logger)
 
@@ -1063,7 +1533,7 @@ class Handler(BaseHTTPRequestHandler):
         run_logger.finalize("completed" if result.get("success") else "failed")
         monitoring.record_request_outcome(
             "item_confirm_add", "completed" if result.get("success") else "failed",
-            user_email=self.user, session_id=self.session_id,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
             run_id=run_logger.run_id,
             duration_seconds=run_logger.trace["duration_seconds"],
         )
@@ -1086,7 +1556,7 @@ class Handler(BaseHTTPRequestHandler):
 
         monitoring.record_request_outcome(
             "item_reject_add", "rejected",
-            user_email=self.user, session_id=self.session_id,
+            user_email=self.user, session_id=self.session_id, business_id=self.business_id,
         )
         self._send_json({"status": "noted"})
 
@@ -1193,7 +1663,16 @@ def main():
             "ADMIN_GOOGLE_EMAILS, each admin also on ALLOWED_GOOGLE_EMAILS)"
         )
 
-    print('POST /chat {"message": "..."} -> {"reply", "status", "run_id", "image_url"?, "items"?}')
+    if ALLOW_BUSINESS_REGISTRATION and GOOGLE_AUTH_ENABLED:
+        print("Business registration: OPEN (any Google account may register; a system admin approves)")
+    else:
+        print("Business registration: OFF (set ALLOW_BUSINESS_REGISTRATION=1 to let new businesses register)")
+
+    print('POST /chat {"message": "..."} -> {"reply", "status", "run_id", "image_url"?, "items"?, "ui_action"?}')
+    print("GET /business/me, POST /business/register|update, GET /business/members, POST /business/members/add|remove -> businesses and their team")
+    print("GET /sale/search?q=, GET /sale/config, POST /sale/finalize -> guided sale, creates a bill")
+    print("GET /bills, GET /bills/<id>[/view|/pdf] -> this business's bills")
+    print("GET /admin/api/businesses, POST /admin/api/business/decide -> admin: approve / reject / suspend businesses")
     print('POST /feedback {"run_id", "rating": "up"|"down"} -> thumbs on a reply')
     print("GET /admin, GET /admin/api/{overview,user,turn} -> admin-only dashboard")
     print('POST /upload {"filename", "mime_type", "content_base64", "hint"?} -> extracted items (no writes)')

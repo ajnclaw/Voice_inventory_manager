@@ -5,9 +5,26 @@
 # (~/ai-agent), not this one. Keeping this list small and domain-only is
 # deliberate -- see the project README for why.
 
-from . import inventory_db
+from . import billing, inventory_db
 from .approval import ApprovalPolicy
 from .approval_manager import ApprovalManager
+
+# Arguments that are personal data and must never reach the console, the
+# run trace (logs/<run_id>.json) or the monitoring database. The tool still
+# receives them; only what is written down about the call hides them.
+SENSITIVE_ARGUMENTS = {"finalize_sale": ("buyer",)}
+
+
+def redact_arguments(tool_name, arguments):
+    hidden = SENSITIVE_ARGUMENTS.get(tool_name)
+
+    if not hidden or not isinstance(arguments, dict):
+        return arguments
+
+    return {
+        key: ("[redacted]" if key in hidden and value else value)
+        for key, value in arguments.items()
+    }
 
 
 def tool_result(success, output=None, error=None, denied=False):
@@ -75,6 +92,13 @@ def search_items_tool(query):
     return _wrap(inventory_db.search_items, query=query)
 
 
+def finalize_sale_tool(lines, tax_rate=None, buyer=None, request_id=None):
+    return _wrap(
+        billing.finalize_sale,
+        lines=lines, tax_rate=tax_rate, buyer=buyer, request_id=request_id,
+    )
+
+
 def record_sale_tool(item, quantity, unit_price=None, note=None):
     return _wrap(
         inventory_db.record_sale,
@@ -128,6 +152,9 @@ TOOL_FUNCTIONS = {
     # Deliberately has no entry in TOOL_SCHEMAS: only the web UI's photo
     # upload (POST /item/photo) calls this, never the LLM.
     "set_image": set_image_tool,
+    # Same: no schema, so the model can never create a bill. Only the guided
+    # sale panel's Finalize (POST /sale/finalize) calls it.
+    "finalize_sale": finalize_sale_tool,
     "search_items": search_items_tool,
     "record_sale": record_sale_tool,
     "record_restock": record_restock_tool,
@@ -329,6 +356,33 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "start_sale",
+            "description": (
+                "Open the guided sale / billing panel on the owner's screen. "
+                "Call this when the owner wants to make a bill or record a "
+                "sale WITHOUT naming exactly what was sold (e.g. 'record a "
+                "sale', 'bill banao', 'nayi sale', 'sale karni hai'). It only "
+                "opens the panel: the owner picks the products there, "
+                "presses Finalize and fills in the buyer themselves. You "
+                "cannot create or finalize a bill, so never say a bill was "
+                "made. If the owner states a complete sale in one sentence "
+                "('sold 3 oil filters') and doesn't ask for a bill, use "
+                "record_sale instead."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_hint": {
+                        "type": "string",
+                        "description": "A product the owner already mentioned, to pre-fill the panel's search box. Optional.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "record_restock",
             "description": "Record new stock coming in for an item, increasing its stock.",
             "parameters": {
@@ -460,7 +514,9 @@ class ToolManager:
         result = self._execute(tool_name, arguments)
 
         if self.logger:
-            self.logger.log_tool_call(tool_name, arguments, result)
+            self.logger.log_tool_call(
+                tool_name, redact_arguments(tool_name, arguments), result
+            )
 
         return result
 
@@ -471,7 +527,9 @@ class ToolManager:
             return tool_result(success=False, error=policy["reason"])
 
         if policy["requires_approval"]:
-            approved = self.approval_manager.request_approval(tool_name, arguments)
+            approved = self.approval_manager.request_approval(
+                tool_name, redact_arguments(tool_name, arguments)
+            )
 
             if not approved:
                 return tool_result(

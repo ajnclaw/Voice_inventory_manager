@@ -24,6 +24,14 @@ anything that changes the catalog**.
   item, it is intercepted and shown as an Accept/Reject card; the agent
   can never create catalog entries on its own.
 - **Table view.** Filter, sort, and edit stock/price inline, no LLM call.
+- **Guided billing.** Say "record a sale" and a sale panel opens: search a
+  product, pick one or more similar ones, set quantity, price and discount,
+  repeat, press Finalize, optionally fill in the buyer, press Done. That makes
+  a numbered bill (print view + PDF in a purple invoice layout), saves the sale
+  and reduces stock in one atomic step. See "Businesses and billing" below.
+- **Several businesses.** Each business registers (name, address, phone,
+  email), has its own inventory, bills and team, and its admin adds and removes
+  its operators in the app. A system admin approves new businesses.
 - **Observability.** Per-request traces, token/cost tracking, a saved
   transcript, and failure/reject-rate stats (`/usage`, `/transcript`, `/stats`).
 
@@ -42,7 +50,11 @@ anything that changes the catalog**.
  agent/tools.py             agent/llm_client.py -> any OpenAI-compatible API
         |                         (Gemini, OpenRouter, DeepSeek, Ollama, ...)
         v
- agent/inventory_db.py  (SQLite: items cache + append-only transactions ledger)
+ agent/inventory_db.py  (SQLite: items cache + append-only transactions ledger,
+        |                 every row tagged with its business_id)
+        +-- agent/business.py   businesses, registration/approval, team
+        +-- agent/billing.py    the one atomic "finalize sale" -> bill
+        +-- agent/bill_render.py  bill as print-friendly HTML and as a PDF
 ```
 
 Design decisions and trade-offs:
@@ -59,11 +71,22 @@ Design decisions and trade-offs:
 - **Small, domain-only tools:** `add_item`, `rename_item`, `set_category`,
   `set_price`, `search_items`, `record_sale`, `record_restock`,
   `adjust_stock`, `check_stock`, `list_inventory`, `list_low_stock`,
-  `sales_report`. No file, shell, or network tools.
+  `sales_report`, and `start_sale` (opens the sale panel, nothing else). No
+  file, shell, or network tools.
 - **Routine writes are auto-approved; catalog changes are not.** A wrong
   sale or restock is cheap to fix with a corrective ledger entry
   (`AGENT_AUTO_APPROVE`, see `agent/approval_manager.py`). Adding items
   and bulk imports always need explicit owner review.
+- **One database, a `business_id` on every row.** The shop that existed
+  first is business 1 and keeps its data and ids. Every inventory function
+  works on exactly one business, set per request from who is signed in (never
+  from anything the client sends) and refuses to run with none, so a code path
+  that forgets to pick a business fails closed instead of reading another
+  business's stock.
+- **The model can open the sale panel, never make a bill.** `start_sale` only
+  opens the panel in the browser. `finalize_sale` has no tool schema, and the
+  responder refuses any tool name the model wasn't offered, so a bill exists
+  only because a person pressed Done.
 - **Minimal dependencies.** Python stdlib plus PyMuPDF for PDFs. Image
   and handwriting reading goes through the same hosted multimodal LLM as
   chat, so there is no local model or GPU and it runs on a t3.micro.
@@ -71,7 +94,9 @@ Design decisions and trade-offs:
   re-checked on every request, HMAC-signed session cookie, CSRF header on
   cookie-authenticated writes. The server will not accept requests
   unless `GOOGLE_CLIENT_ID`, `ALLOWED_GOOGLE_EMAILS` and `SESSION_SECRET`
-  are all set. A bearer token remains for scripts.
+  are all set. A bearer token remains for scripts (it acts for business 1).
+  Whether someone may sign in at all, and for which business, is decided
+  from the server's own records on every request; see "Businesses and billing".
 
 ## Running it
 
@@ -87,12 +112,90 @@ Run it from the project root: `inventory.db`, `usage.db`,
 created in the current directory. See [DATA.md](DATA.md) for what lives
 where. Back up `inventory.db`; it is the shop's real records.
 
-Tests (auth, photo/prices, admin dashboard). They use throwaway databases
-and never touch the real data files:
+Tests (auth, photo/prices, admin dashboard, businesses, billing, the sale flow
+over HTTP). They use throwaway databases and never touch the real data files.
+Run them from a scratch directory (the app reads `web/` and writes its files
+relative to the current directory), with the project on `PYTHONPATH`:
 
 ```bash
-.venv/bin/python3 -m unittest discover -s tests -v
+mkdir -p ~/shop_test_cwd && ln -sfn "$PWD/web" ~/shop_test_cwd/web
+cd ~/shop_test_cwd && PYTHONPATH=~/nikki_hansi_shop ~/nikki_hansi_shop/.venv/bin/python3 \
+  -m unittest discover -s ~/nikki_hansi_shop/tests -v
 ```
+
+## Businesses and billing
+
+**Businesses.** The shop that existed before this feature is **business 1**.
+Everyone on `ALLOWED_GOOGLE_EMAILS` belongs to it (those also in
+`ADMIN_GOOGLE_EMAILS` as its admins), and so does the shared bearer token, so
+nothing changes for them. Other businesses:
+
+- **Register** (Google account, the form in the app: business name, address,
+  phone, email). The business is **pending**: its admin can sign in but sees
+  only a "waiting for approval" screen, and every data route answers 403, until
+  a system admin approves it in `/admin` > Businesses (approve / reject; later
+  suspend / reactivate). Registration is **off by default**; set
+  `ALLOW_BUSINESS_REGISTRATION=1` to let any Google account submit the form.
+  With it off, only the server allowlist and people a business admin added can
+  sign in, exactly as before.
+- **Team.** The business admin (whoever registered it) adds and removes
+  operators in Business > Team. An operator can sell and use the inventory but
+  cannot edit business details or the team. Removing someone cuts their access
+  on their very next request. A person belongs to one business at a time, the
+  last admin can't be removed, and addresses on the server allowlist can't be
+  added to a business (they are the original shop's). Each change is written to
+  the append-only `business_audit` table.
+- **Business details** (name, street, city, state, PIN, phone, email, bill
+  number prefix, default tax rate, terms) are edited by the admin in Business >
+  Details. They are printed on every bill; bills already made keep the details
+  they were made with. Until name, address and phone are filled in, a bill
+  can't be made. For business 1 fill them in once after the update.
+
+**Making a bill.** Say or type "record a sale" (or tap **Sale** in the header):
+
+1. The panel opens and says it is ready. Type a product; it lists similar
+   products from that business's inventory (built on `search_items`, whole
+   phrase first, then each word).
+2. Tap one or more, then give quantity, price (prefilled from the sale price,
+   or typed if there is none) and an optional discount per item, as rupees or
+   percent. Add to bill. Repeat for more products.
+3. Set the tax rate if needed (the business default is prefilled). Press
+   **Finalize**; fill in the buyer's name, phone and address, all optional;
+   press **Done**.
+4. The server creates the bill in **one database transaction**: the bill, its
+   lines, one ledger entry per line (`sale`, tagged with the bill and the
+   person) and the stock reduction are written together or not at all. The
+   panel then offers View / Print, Download PDF and New sale.
+
+Rules: a sale that would take stock below zero is refused (nothing is
+written); the sale price is what the customer pays and `cost_price` is never
+used; a bill number is `<prefix>-<5 digits>` (default `INV-00001`), sequential
+per business, assigned inside the same transaction so a refused sale doesn't
+use one up, and never reused; a bill can't be edited or deleted (database
+triggers refuse it), and a correction is a new entry; sending the same
+`request_id` again returns the bill already made instead of a second one.
+
+**Money.** Indian Rupees, held as whole paise, rounded half-up at each step:
+each line (quantity x price, then its discount), then **one tax rate per bill**
+on the discounted subtotal. No GST split. The print view shows `SUBTOTAL`,
+`DISCOUNT` (when any), `TAX RATE`, `TOTAL TAX`, `TOTAL`. The PDF uses `Rs.`
+because its built-in font has no rupee sign (and it replaces letters it can't
+draw, e.g. Devanagari, with `?`); the HTML view shows `₹` and every script as
+typed.
+
+**Buyer details** are personal data. They are stored on the bill and nowhere
+else: not in the run trace, the monitoring database, the console, the
+transcript or the tool-call record (those show `buyer: [redacted]`).
+
+**Moving an existing database.** On first start the existing `inventory.db` is
+migrated in place: `items` is rebuilt once (so two businesses can both stock an
+"Oil Filter"; ids, names, quantities and prices are copied unchanged and
+verified, in one transaction) and gets `business_id = 1`; `transactions` only
+gains columns. Before it starts, a copy of the whole file is written next to it
+(`inventory.db.pre-multibusiness-<time>.bak`), and the original rows stay in the
+table `items_premultibusiness`. To go back, stop the server and run
+`scripts/revert_multibusiness.py <inventory.db>` (refuses if another business
+has items), or restore the `.bak` file (loses what was recorded since).
 
 ## Admin dashboard
 
@@ -102,6 +205,13 @@ importance: quality and gaps, cost, usage, speed, feature adoption, data
 health, security. Click a user for their totals and every session, turn by
 turn (message, reply, status, tokens, cost, latency, tools called), with
 problem turns highlighted and a step-by-step trace for any run.
+
+The top section, **Businesses**, lists every business with its status, who
+registered it, team size, items and bills. A new registration shows as
+pending with Approve / Reject; an active one can be suspended (its people lose
+access at once) and reactivated. The users table says which business each
+person belongs to, and sessions, tool calls, LLM calls and run traces carry the
+business id.
 
 **Access.** Set `ADMIN_GOOGLE_EMAILS` (comma-separated). Every admin must
 also be on `ALLOWED_GOOGLE_EMAILS`; an address listed only as admin is
@@ -149,7 +259,23 @@ gaps in the timeline and marked "inferred".
 GET    /                      web UI
 GET    /health                liveness
 GET    /inventory             catalog + totals (no LLM call)
-POST   /chat                  {"message": "..."} -> {"reply", "status", "run_id"}
+POST   /chat                  {"message": "..."} -> {"reply", "status", "run_id", "ui_action"?}
+                              ui_action {"type": "open_sale"} opens the sale panel; nothing is recorded
+GET    /business/me           the caller's business (+ editable details for its admin) / can_register
+POST   /business/register     the registration form -> a pending business (needs ALLOW_BUSINESS_REGISTRATION=1)
+POST   /business/update       {name, street, city, state, postal_code, phone, email, bill_prefix,
+                              default_tax_rate, terms} business admin only
+GET    /business/members      business admin only
+POST   /business/members/add     {"email", "role": "operator"|"admin"} business admin only
+POST   /business/members/remove  {"email"} business admin only
+GET    /sale/config           business defaults for the sale panel (tax rate, details complete?)
+GET    /sale/search?q=        products similar to q in the caller's inventory
+POST   /sale/finalize         {"request_id", "lines": [{item_id, quantity, unit_price?, discount_type?,
+                              discount_value?}], "tax_rate"?, "buyer"?: {name, phone, address}}
+                              -> the bill, saved atomically; stock reduced
+GET    /bills                 recent bills of the caller's business
+GET    /bills/<id>            one bill as JSON;  /bills/<id>/view  print page;  /bills/<id>/pdf  PDF
+                              (another business's bill is a 404)
 POST   /feedback              {"run_id", "rating": "up"|"down"} thumbs on a reply
 POST   /upload                file (CSV / PDF / photo) -> extracted candidates, no writes
 POST   /import/confirm        {"items": [...]} -> applies reviewed items
@@ -160,6 +286,8 @@ POST   /inventory/adjust-stock, /inventory/set-price   inline table edits
 DELETE /history               clear conversation history
 GET    /usage /transcript /stats   cost, saved chats, failure rates (admins / bearer token)
 GET    /admin                 admin dashboard page (admins only)
+GET    /admin/api/businesses            every business and its status
+POST   /admin/api/business/decide       {"business_id", "decision": approve|reject|suspend|reactivate}
 GET    /admin/api/overview?days=30      dashboard data (0 = all time)
 GET    /admin/api/user?email=...&days=  one user's totals and sessions
 GET    /admin/api/turn?run_id=...       step-by-step trace of one run

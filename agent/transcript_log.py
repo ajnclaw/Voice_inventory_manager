@@ -25,7 +25,7 @@ TRANSCRIPT_PATH = PROJECT_ROOT / "transcripts.jsonl"
 def append_turn(
     user_input, reply, status, model, prompt_tokens, completion_tokens, cost_usd,
     user=None, session_id=None, run_id=None, latency_seconds=None,
-    input_mode=None, kind="chat",
+    input_mode=None, kind="chat", business_id=None,
 ):
     """
     The trailing keyword fields attribute the turn (who, which session,
@@ -49,6 +49,7 @@ def append_turn(
         "latency_seconds": latency_seconds,
         "input_mode": input_mode,
         "kind": kind,
+        "business_id": business_id,
     }
 
     with open(TRANSCRIPT_PATH, "a", encoding="utf-8") as f:

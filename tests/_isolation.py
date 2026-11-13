@@ -11,6 +11,19 @@ from pathlib import Path
 from unittest import mock
 
 
+def use_business(testcase, business_id=1, actor="test@example.com"):
+    """
+    Selects a business for direct inventory_db calls made in the test thread
+    (the HTTP server picks its own per request from who is signed in), and
+    puts "no business" back when the test ends. Inventory functions refuse
+    to run with none selected, which is the point.
+    """
+    from agent import inventory_db
+
+    token = inventory_db.set_business(business_id, actor=actor)
+    testcase.addCleanup(inventory_db.reset_business, token)
+
+
 def data_patches(tmp):
     from agent import inventory_db, logger, monitoring, transcript_log, usage_tracker
 

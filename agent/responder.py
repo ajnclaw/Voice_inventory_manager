@@ -4,7 +4,10 @@ from datetime import datetime
 from . import inventory_db
 from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL
 from .llm_client import chat
-from .tools import TOOL_SCHEMAS, ToolManager
+from .tools import TOOL_SCHEMAS, ToolManager, tool_result
+
+# The only tool names the model may run: the ones it is given a schema for.
+MODEL_TOOL_NAMES = {schema["function"]["name"] for schema in TOOL_SCHEMAS}
 
 # Tools that change an item's stock or fields, after which an item table
 # built from an earlier lookup in the same turn must be re-read.
@@ -112,6 +115,15 @@ is set. If only a cost_price is on file, say so explicitly ("sale price
 set nahi hai, cost price Rs X hai") instead of presenting the cost as the
 selling price. Always say which of the two you are quoting, and never
 state a price that the tool result did not contain.
+
+Bills: when the owner wants to make a bill or record a sale without
+saying exactly what was sold ("record a sale", "bill banao", "nayi sale
+karni hai"), call start_sale. It only opens the guided sale panel on their
+screen -- they pick the products, quantities, discount and buyer there and
+press Finalize themselves. You cannot create or finalize a bill, so never
+say a bill was made or give a bill number. A one-line sale the owner
+states in full ("sold 3 oil filters") with no mention of a bill is still
+just record_sale.
 
 Do not claim you looked something up or recorded something unless you
 actually called a tool and got a real result back.
@@ -298,11 +310,38 @@ class Responder:
                     "image_path": last_item_image,
                     "items": last_item_list,
                     "pending_new_item": None,
+                    "ui_action": None,
                 }
 
             for tool_call in tool_calls:
                 tool_name = tool_call.function.name
                 arguments = tool_call.function.arguments
+
+                if tool_name == "start_sale":
+                    # Only OPENS the guided sale panel in the browser. The
+                    # model never records or finalizes a sale through this --
+                    # the person does that with the panel's own buttons -- so
+                    # the reply is built here rather than left to the model to
+                    # word (it must not claim anything was recorded).
+                    hint = arguments.get("product_hint") if isinstance(arguments, dict) else None
+                    hint = hint.strip()[:80] if isinstance(hint, str) and hint.strip() else None
+
+                    if self.logger:
+                        self.logger.log_tool_call(
+                            "start_sale", {"product_hint": hint},
+                            {"success": True, "output": "sale panel opened"},
+                        )
+
+                    return {
+                        "reply": (
+                            "Sale panel ready hai. Kaunsa product bika? Naam type karo "
+                            "ya bolo, main milte-julte items dikhata hoon."
+                        ),
+                        "image_path": None,
+                        "items": None,
+                        "pending_new_item": None,
+                        "ui_action": {"type": "open_sale", "query": hint},
+                    }
 
                 if tool_name == "add_item":
                     # A brand-new product needs the owner's explicit
@@ -343,7 +382,17 @@ class Responder:
                         "pending_new_item": arguments,
                     }
 
-                result = self.tool_manager.execute(tool_name, arguments)
+                if tool_name not in MODEL_TOOL_NAMES:
+                    # Only tools the model was actually offered may run. Some
+                    # functions exist for the web UI alone (set_image, and
+                    # finalize_sale -- which creates a bill) and have no
+                    # schema on purpose; a model that names one anyway must
+                    # not be able to run it.
+                    result = tool_result(
+                        success=False, error=f"Tool not found: {tool_name}"
+                    )
+                else:
+                    result = self.tool_manager.execute(tool_name, arguments)
 
                 if result.get("success"):
                     output = result.get("output")

@@ -427,6 +427,68 @@
     return response.json();
   }
 
+  async function post(path, body) {
+    const response = await fetch(path, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "shop-ui" },
+      body: JSON.stringify(body)
+    });
+    let data = {};
+    try { data = await response.json(); } catch (e) { /* empty */ }
+    if (!response.ok) throw new Error(data.error || ("Request failed (" + response.status + ")"));
+    return data;
+  }
+
+  // ---------- businesses: registrations waiting for approval, and every shop ----------
+  function businessesSection() {
+    const body = h("div", null, h("p", { class: "empty" }, "Loading…"));
+    const holder = section("businesses", "Businesses", "Shops using this app. A newly registered business waits here: until you approve it, nobody in it can see or change any inventory.", body);
+
+    async function decide(b, decision, label) {
+      if (!confirm(label + " “" + b.name + "”?")) return;
+      try { await post("/admin/api/business/decide", { business_id: b.id, decision: decision }); } catch (e) { alert(e.message); }
+      reload();
+    }
+
+    function actions(b) {
+      if (b.id === 1) return h("span", { class: "muted" }, "original shop");
+      const btn = function (text, decision, cls) {
+        return h("button", { type: "button", class: cls || "", onclick: function () { decide(b, decision, text); } }, text);
+      };
+      if (b.status === "pending") return h("span", null, btn("Approve", "approve"), " ", btn("Reject", "reject"));
+      if (b.status === "active") return btn("Suspend", "suspend");
+      if (b.status === "suspended") return btn("Reactivate", "reactivate");
+      return h("span", { class: "muted" }, b.status);
+    }
+
+    async function reload() {
+      try {
+        const d = await api("/admin/api/businesses");
+        const waiting = d.businesses.filter(function (b) { return b.status === "pending"; }).length;
+        body.replaceChildren.apply(body, [
+          d.registration_open ? null : notice("Registration is switched off (ALLOW_BUSINESS_REGISTRATION), so nobody new can register."),
+          waiting ? notice(num(waiting) + " registration" + (waiting === 1 ? " is" : "s are") + " waiting for your approval.") : null,
+          table([
+            { label: "Business", wrap: true, render: function (b) {
+                return h("div", null, h("strong", null, b.name), h("div", { class: "muted" }, [b.street, b.city].filter(Boolean).join(", ")), h("div", { class: "muted" }, [b.phone, b.email].filter(Boolean).join(" · ")));
+              } },
+            { label: "Status", render: function (b) { return h("span", { class: "chip " + (b.status === "active" ? "ok" : (b.status === "pending" ? "warn" : "bad")) }, b.status); } },
+            { label: "Registered by", wrap: true, render: function (b) { return b.created_by || "(original shop)"; } },
+            { label: "Team", num: true, render: function (b) { return b.id === 1 ? "server list + " + num(b.members) : num(b.members); } },
+            { label: "Items", num: true, render: function (b) { return num(b.items); } },
+            { label: "Bills", num: true, render: function (b) { return num(b.bills); } },
+            { label: "Last bill", render: function (b) { return b.last_bill_at ? dt(b.last_bill_at) : NO; } },
+            { label: "", render: actions }
+          ], d.businesses)].filter(Boolean));
+      } catch (e) {
+        body.replaceChildren(notice(e.message));
+      }
+    }
+
+    reload();
+    return holder;
+  }
+
   async function showTrace(runId) {
     const body = document.getElementById("trace-body");
     body.replaceChildren(h("p", { class: "empty" }, "Loading…"));
@@ -543,6 +605,7 @@
     const k = d.headline, q = d.quality, c = d.cost, u = d.usage, s = d.speed, a = d.adoption, hl = d.data_health, sec = d.security;
     const out = [];
 
+    out.push(businessesSection());
     out.push(h("div", { class: "group-label" }, "1 · Quality and gaps"));
     out.push(h("div", { class: "kpis" },
       kpi("Failed requests", pct(k.failure_rate), num(q.failed_turns) + " of " + num(u.turns) + " turns"),
@@ -598,6 +661,7 @@
       { label: "User", render: function (r) {
           return h("a", { href: "#/user/" + encodeURIComponent(r.key) }, r.label, r.is_admin ? " (admin)" : "");
         } },
+      { label: "Business", wrap: true, render: function (r) { return r.business || NO; } },
       { label: "Sessions", num: true, render: function (r) { return num(r.sessions); } },
       { label: "Turns", num: true, render: function (r) { return num(r.turns); } },
       { label: "Flagged", num: true, render: function (r) { return r.flagged_turns ? num(r.flagged_turns) + " (" + pct(r.flagged_rate, 0) + ")" : "0"; } },
@@ -726,7 +790,7 @@
       ], sec.recent, { empty: "No failures recorded." }))));
 
     main.replaceChildren.apply(main, out);
-    setNav([["quality", "Quality"], ["cost", "Cost"], ["usage", "Usage & users"], ["speed", "Speed"], ["adoption", "Adoption"], ["health", "Data health"], ["security", "Security"]]);
+    setNav([["businesses", "Businesses"], ["quality", "Quality"], ["cost", "Cost"], ["usage", "Usage & users"], ["speed", "Speed"], ["adoption", "Adoption"], ["health", "Data health"], ["security", "Security"]]);
     document.getElementById("title").textContent = "Shop Admin";
     document.title = "Shop Admin";
   }

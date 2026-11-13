@@ -146,6 +146,8 @@ def main():
 
     tmp = tempfile.TemporaryDirectory(prefix="shop-eval-")
     inventory_db.INVENTORY_DB = Path(tmp.name) / "inventory.db"
+    # Inventory calls need a business; the throwaway database's business 1.
+    inventory_db.set_business(1)
 
     for name, cost, sale, stock in SEED:
         inventory_db.add_item(name, category="Eval", initial_quantity=stock, cost_price=cost, sale_price=sale)
