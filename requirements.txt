@@ -9,3 +9,6 @@ PyMuPDF>=1.24.0
 # `requests` is the HTTP transport google-auth uses to fetch Google's keys.
 google-auth>=2.30.0
 requests>=2.31.0
+
+# Timezone names like Asia/Kolkata: built into Linux and macOS, not Windows.
+tzdata; platform_system == "Windows"

@@ -352,7 +352,7 @@ def decide_business(business_id, decision, actor, note=None):
 
     before, after = transitions[decision]
 
-    with inventory_db._connect() as conn:
+    with inventory_db._connect(write=True) as conn:
         row = conn.execute("SELECT status FROM businesses WHERE id = ?", (business_id,)).fetchone()
 
         if row is None:

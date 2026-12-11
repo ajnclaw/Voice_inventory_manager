@@ -1,7 +1,9 @@
 # config.py
 
 import os
+from datetime import timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 def _load_dotenv(path):
@@ -108,6 +110,14 @@ SESSION_IDLE_SECONDS = int(os.environ.get("SESSION_IDLE_MINUTES", "30")) * 60
 
 # Timezone the dashboard buckets days and hours in (the shop's, not UTC).
 ADMIN_TIMEZONE = os.environ.get("ADMIN_TIMEZONE", "Asia/Kolkata")
+
+
+def shop_timezone():
+    """The shop's timezone, or UTC if the machine doesn't know that name."""
+    try:
+        return ZoneInfo(ADMIN_TIMEZONE)
+    except Exception:
+        return timezone.utc
 
 # ---------------------------------------------------------------------------
 # LLM provider selection -- same provider-agnostic setup as ~/ai-agent's

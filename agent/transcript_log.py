@@ -15,11 +15,14 @@
 # works on it directly.
 
 import json
+import threading
 from datetime import datetime, timezone
 
 from .config import PROJECT_ROOT
 
 TRANSCRIPT_PATH = PROJECT_ROOT / "transcripts.jsonl"
+
+_write_lock = threading.Lock()
 
 
 def append_turn(
@@ -52,7 +55,7 @@ def append_turn(
         "business_id": business_id,
     }
 
-    with open(TRANSCRIPT_PATH, "a", encoding="utf-8") as f:
+    with _write_lock, open(TRANSCRIPT_PATH, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, default=str) + "\n")
 
 

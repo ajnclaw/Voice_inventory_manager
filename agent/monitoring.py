@@ -15,13 +15,16 @@
 # databases in place, never by rebuilding a table (see db_migrate.py).
 
 import json
-import sqlite3
+import threading
 from datetime import datetime, timezone
 
+from . import sqlite_util
 from .config import PROJECT_ROOT
 from .db_migrate import ensure_columns
 
 MONITORING_DB = PROJECT_ROOT / "monitoring.db"
+
+_schema_lock = threading.Lock()
 
 # Stored text is clipped: this is an audit trail, not a copy of the
 # conversation, and one runaway tool error must not bloat the file.
@@ -30,8 +33,19 @@ MAX_ERROR_CHARS = 300
 
 
 def _connect():
-    conn = sqlite3.connect(MONITORING_DB)
-    conn.row_factory = sqlite3.Row
+    conn = sqlite_util.connect(MONITORING_DB)
+
+    try:
+        with _schema_lock:
+            _ensure_schema(conn)
+    except BaseException:
+        conn.close()
+        raise
+
+    return conn
+
+
+def _ensure_schema(conn):
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS auth_failures (
@@ -135,7 +149,6 @@ def _connect():
     # Older rows read NULL; those all belong to the original shop.
     for table in ("request_outcomes", "tool_calls", "sessions"):
         ensure_columns(conn, table, {"business_id": "INTEGER"})
-    return conn
 
 
 def _now():

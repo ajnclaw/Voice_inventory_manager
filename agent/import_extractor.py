@@ -21,6 +21,7 @@ import json
 from .config import DEFAULT_MODEL
 from .llm_client import chat
 from . import inventory_db
+from .pdf_lock import PDF_LOCK
 
 # If the owner tells the UI upfront whether an upload is a purchase
 # bill or a sale bill, that's strictly better information than anything
@@ -460,45 +461,48 @@ def extract_from_pdf(pdf_bytes, logger=None, hint=None):
     # or need it installed just to run. `pymupdf` is the current import
     # name -- `fitz` still works but is deprecated.
 
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    # Everything read from the PDF is read here, up front, so the lock (and
+    # the open document) isn't held during the slow LLM calls below.
+    with PDF_LOCK:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
 
-    try:
-        text_parts = [page.get_text() for page in doc]
-        full_text = "\n".join(text_parts).strip()
+        try:
+            full_text = "\n".join(page.get_text() for page in doc).strip()
+            has_text_layer = len(full_text) > 20
 
-        # A real text-layer PDF: cheap, reliable, no vision call needed.
-        if len(full_text) > 20:
-            result = extract_from_text(full_text, logger=logger, hint=hint)
-            _attach_images(result, pdf_bytes)
-            return result
+            # No usable text layer (a scanned/photographed PDF): the pages
+            # are read as images instead. Capped so a large document can't
+            # turn into a huge, slow multi-image vision call.
+            max_pages = 3
+            page_images = [] if has_text_layer else [
+                page.get_pixmap(dpi=150).tobytes("png") for page in doc[:max_pages]
+            ]
+        finally:
+            doc.close()
 
-        # No usable text layer (a scanned/photographed PDF) -- fall
-        # back to reading pages as images instead, same path as a
-        # photo upload. Capped to avoid a large multi-page document
-        # turning into a huge, slow multi-image vision call.
-        merged = {"items": [], "summary": ""}
-        max_pages = 3
+    # A real text-layer PDF: cheap, reliable, no vision call needed.
+    if has_text_layer:
+        result = extract_from_text(full_text, logger=logger, hint=hint)
+        _attach_images(result, pdf_bytes)
+        return result
 
-        for page in doc[:max_pages]:
-            pixmap = page.get_pixmap(dpi=150)
-            image_bytes = pixmap.tobytes("png")
+    merged = {"items": [], "summary": ""}
 
-            result = extract_from_image(
-                image_bytes, mime_type="image/png", logger=logger, hint=hint
-            )
-            merged["items"].extend(result.get("items", []))
+    for image_bytes in page_images:
+        result = extract_from_image(
+            image_bytes, mime_type="image/png", logger=logger, hint=hint
+        )
+        merged["items"].extend(result.get("items", []))
 
-            if result.get("summary"):
-                merged["summary"] += (
-                    " " if merged["summary"] else ""
-                ) + result["summary"]
+        if result.get("summary"):
+            merged["summary"] += (
+                " " if merged["summary"] else ""
+            ) + result["summary"]
 
-        if not merged["summary"]:
-            merged["summary"] = "Scanned PDF with no extractable text or readable content."
+    if not merged["summary"]:
+        merged["summary"] = "Scanned PDF with no extractable text or readable content."
 
-        return merged
-    finally:
-        doc.close()
+    return merged
 
 
 def apply_import_items(items, tool_manager):

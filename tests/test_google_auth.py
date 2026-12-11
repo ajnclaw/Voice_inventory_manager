@@ -14,7 +14,6 @@ import sys
 import tempfile
 import threading
 import unittest
-from http.server import HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -116,7 +115,7 @@ class ServerHarness(unittest.TestCase):
         for p in cls.patches:
             p.start()
 
-        cls.server = HTTPServer(("127.0.0.1", 0), agent_server.Handler)
+        cls.server = agent_server.create_server("127.0.0.1", 0)
         cls.port = cls.server.server_address[1]
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()

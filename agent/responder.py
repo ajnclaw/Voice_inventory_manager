@@ -1,24 +1,13 @@
 import re
 from datetime import datetime
 
-from . import inventory_db
-from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL
+from . import pending_actions
+from .config import DEFAULT_MAX_ITERATIONS, DEFAULT_MODEL, shop_timezone
 from .llm_client import chat
 from .tools import TOOL_SCHEMAS, ToolManager, tool_result
 
 # The only tool names the model may run: the ones it is given a schema for.
 MODEL_TOOL_NAMES = {schema["function"]["name"] for schema in TOOL_SCHEMAS}
-
-# Tools that change an item's stock or fields, after which an item table
-# built from an earlier lookup in the same turn must be re-read.
-ITEM_CHANGING_TOOLS = {
-    "record_sale",
-    "record_restock",
-    "adjust_stock",
-    "set_price",
-    "set_category",
-    "rename_item",
-}
 
 
 SYSTEM_PROMPT = """
@@ -65,16 +54,16 @@ something that should already exist, say so and ask rather than
 inventing an item. Only use add_item when the owner is clearly
 describing a genuinely new product, not an existing one.
 
-Recording a sale, restock, or correction is this agent's core, routine
-job -- a mistake here is cheap to fix with another entry, so don't
-withhold action waiting for extra confirmation on an unambiguous
-request like "I sold 3 filters" or "got 20 more bolts in." Do always
-clearly state back exactly what was recorded (item, quantity, and the
-new stock level) so a misunderstanding is immediately obvious and
-correctable.
+Every change -- a sale, a restock, a stock correction, a price, name or
+category change -- is shown to the owner to confirm before anything is
+saved. The app does this by itself after you call the tool, so call it
+straight away on a clear request ("I sold 3 filters", "got 20 more bolts
+in"): don't ask for confirmation yourself first, and never say something
+was recorded or changed at that point. If one message contains several
+changes, call the tool for each of them. If the owner gives no price for
+a sale, leave unit_price out: the app uses the item's saved sale price.
 
-add_item specifically works differently from the other write tools:
-call it exactly when it's genuinely warranted (same judgment as
+add_item has its own review step: call it exactly when it's genuinely warranted (same judgment as
 always), but nothing actually gets written to the catalog yet when
 you do -- the app always shows the owner the proposed item and makes
 them explicitly accept or reject it before it's real. That review
@@ -101,7 +90,9 @@ search_items first if there's any doubt.
 For a sales report, resolve relative language ("this week", "this
 month", "today") into an absolute ISO 8601 datetime yourself, using the
 current date and time given below -- never pass the relative phrase
-through as-is.
+through as-is. If its quantity_without_price is above zero, that many
+units were sold with no price recorded and are missing from the revenue:
+say so, rather than giving the revenue as the full total.
 
 Prices and revenue are in Indian Rupees (Rs or ₹) unless the owner
 says otherwise -- don't default to dollars.
@@ -123,7 +114,7 @@ screen -- they pick the products, quantities, discount and buyer there and
 press Finalize themselves. You cannot create or finalize a bill, so never
 say a bill was made or give a bill number. A one-line sale the owner
 states in full ("sold 3 oil filters") with no mention of a bill is still
-just record_sale.
+just record_sale (which the owner then confirms).
 
 Do not claim you looked something up or recorded something unless you
 actually called a tool and got a real result back.
@@ -261,7 +252,7 @@ class Responder:
         else:
             prompt = user_input
 
-        current_time = datetime.now().astimezone().isoformat()
+        current_time = datetime.now(shop_timezone()).isoformat(timespec="seconds")
 
         messages = [
             {
@@ -289,6 +280,10 @@ class Responder:
         # text -- see the "don't enumerate" rule in SYSTEM_PROMPT.
         last_item_list = None
 
+        # Changes the model asked for this turn. None of them has been made:
+        # they go back to the owner to confirm (see pending_actions.py).
+        proposed = []
+
         for iteration in range(max_iterations):
             response = chat(
                 "responder",
@@ -303,6 +298,9 @@ class Responder:
             tool_calls = response.message.tool_calls
 
             if not tool_calls:
+                if proposed:
+                    return self._ask_to_confirm(proposed)
+
                 return {
                     "reply": strip_image_paths(
                         strip_markdown(response.message.content or "")
@@ -340,6 +338,7 @@ class Responder:
                         "image_path": None,
                         "items": None,
                         "pending_new_item": None,
+                        "pending_actions": proposed,
                         "ui_action": {"type": "open_sale", "query": hint},
                     }
 
@@ -380,6 +379,7 @@ class Responder:
                         "image_path": last_item_image,
                         "items": last_item_list,
                         "pending_new_item": arguments,
+                        "pending_actions": proposed,
                     }
 
                 if tool_name not in MODEL_TOOL_NAMES:
@@ -391,6 +391,8 @@ class Responder:
                     result = tool_result(
                         success=False, error=f"Tool not found: {tool_name}"
                     )
+                elif pending_actions.needs_confirmation(tool_name):
+                    result = self._propose(tool_name, arguments, proposed)
                 else:
                     result = self.tool_manager.execute(tool_name, arguments)
 
@@ -416,12 +418,6 @@ class Responder:
                             )
                         if output:
                             last_item_list = output
-                    elif tool_name in ITEM_CHANGING_TOOLS and last_item_list:
-                        # The table was filled by a lookup made BEFORE this
-                        # change (search, then record the sale), so as it
-                        # stands it shows the old stock/price -- the owner
-                        # only saw the new numbers on their next lookup.
-                        last_item_list = inventory_db.refresh_items(last_item_list)
 
                 messages.append(
                     {
@@ -431,6 +427,9 @@ class Responder:
                     }
                 )
 
+        if proposed:
+            return self._ask_to_confirm(proposed)
+
         return {
             "reply": (
                 "I wasn't able to finish looking into that -- "
@@ -439,4 +438,35 @@ class Responder:
             "image_path": last_item_image,
             "items": last_item_list,
             "pending_new_item": None,
+        }
+
+    def _propose(self, tool_name, arguments, proposed):
+        """Adds a change to the ones to confirm. Never makes the change."""
+        try:
+            # The model sometimes repeats a call whose answer was "waiting".
+            if not any((a["tool"], a["asked"]) == (tool_name, arguments) for a in proposed):
+                action = pending_actions.propose(tool_name, arguments, proposed)
+                proposed.append({**action, "asked": arguments})
+        except (ValueError, TypeError) as exc:
+            return tool_result(success=False, error=str(exc))
+
+        if self.logger:
+            self.logger.log_event("awaiting_confirmation", f"{tool_name}: waiting for the owner to confirm")
+
+        return tool_result(success=True, output=(
+            "NOT saved yet: the app is asking the owner to confirm this. Call the tools "
+            "for any other change in their message, otherwise stop here."
+        ))
+
+    @staticmethod
+    def _ask_to_confirm(proposed):
+        # Worded here, not by the model, so it can't claim it's already done.
+        # No item table: it would show the stock from before the change.
+        return {
+            "reply": pending_actions.confirmation_reply(proposed),
+            "image_path": None,
+            "items": None,
+            "pending_new_item": None,
+            "pending_actions": proposed,
+            "ui_action": None,
         }

@@ -19,7 +19,6 @@ import sys
 import tempfile
 import threading
 import unittest
-from http.server import HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -74,7 +73,7 @@ class HttpCase(unittest.TestCase):
         for patch in cls.patches:
             patch.start()
 
-        cls.server = HTTPServer(("127.0.0.1", 0), agent_server.Handler)
+        cls.server = agent_server.create_server("127.0.0.1", 0)
         cls.port = cls.server.server_address[1]
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
 
@@ -737,8 +736,16 @@ class ChatCannotMakeBillsTests(HttpCase):
         with inventory_db.business_scope(1):
             self.assertIsNone(inventory_db.check_stock("Oil Filter")["image_path"])
 
-    def test_a_plain_one_line_sale_still_works_through_record_sale(self):
-        response, body = self.chat(OWNER, llm_turn(tool_call("record_sale", item="Oil Filter", quantity=2)))
+    def confirm(self, email, body):
+        return self.post("/actions/confirm", email, {"id": body["pending_actions"]["id"]})
+
+    def test_a_plain_one_line_sale_works_once_confirmed(self):
+        _, body = self.chat(OWNER, llm_turn(tool_call("record_sale", item="Oil Filter", quantity=2)))
+
+        with inventory_db.business_scope(1):
+            self.assertEqual(inventory_db.check_stock("Oil Filter")["current_quantity"], 10)
+
+        response, _ = self.confirm(OWNER, body)
         self.assertEqual(response.status, 200)
 
         with inventory_db.business_scope(1):
@@ -750,12 +757,14 @@ class ChatCannotMakeBillsTests(HttpCase):
         biz = self.make_business(NEWBIZ)
         self.stock_in(biz, "Bolt", 20, 5)
         # A chat from the new business that tries to sell the shop's item by name finds nothing.
-        self.chat(NEWBIZ, llm_turn(tool_call("record_sale", item="Oil Filter", quantity=2)))
+        _, body = self.chat(NEWBIZ, llm_turn(tool_call("record_sale", item="Oil Filter", quantity=2)))
+        self.assertIsNone(body["pending_actions"])
 
         with inventory_db.business_scope(1):
             self.assertEqual(inventory_db.check_stock("Oil Filter")["current_quantity"], 10)
 
-        self.chat(NEWBIZ, llm_turn(tool_call("record_sale", item="Bolt", quantity=2)))
+        _, body = self.chat(NEWBIZ, llm_turn(tool_call("record_sale", item="Bolt", quantity=2)))
+        self.confirm(NEWBIZ, body)
 
         with inventory_db.business_scope(biz):
             self.assertEqual(inventory_db.check_stock("Bolt")["current_quantity"], 18)

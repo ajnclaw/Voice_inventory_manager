@@ -19,7 +19,6 @@ import sys
 import tempfile
 import threading
 import unittest
-from http.server import HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -86,7 +85,7 @@ class PhotoAndPriceServerTests(unittest.TestCase):
         for patch in cls.patches:
             patch.start()
 
-        cls.server = HTTPServer(("127.0.0.1", 0), agent_server.Handler)
+        cls.server = agent_server.create_server("127.0.0.1", 0)
         cls.port = cls.server.server_address[1]
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
 

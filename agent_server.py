@@ -14,10 +14,11 @@ phone call to answer a y/N prompt on, and unlike a slow/irreversible
 action, recording a sale/restock/correction IS this agent's routine
 job -- see agent/approval_manager.py.
 
-Single-threaded on purpose, same reasoning as ~/ai-agent's server:
-Responder.respond() mutates shared component state (the logger) on
-every call, so concurrent requests would race. Requests queue instead
--- fine for one shop owner talking to it one turn at a time.
+One thread per request, so a slow LLM call or PDF import for one person
+doesn't hold up everybody else (or the health check, which restarts the
+service when it gets no answer). Nothing request-specific may live in a
+module global: each request builds its own Responder/ToolManager. One
+person's own chat turns still run one after another (see _chat_lock).
 
 Listens on 0.0.0.0 (not 127.0.0.1) since this is meant to sit behind a
 tunnel or reverse proxy reachable from the owner's phone over the
@@ -42,8 +43,9 @@ os.environ.setdefault("AGENT_AUTO_APPROVE", "1")
 
 import json
 import re
+import threading
 import uuid
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -75,12 +77,13 @@ from agent.import_extractor import (
     extract_from_pdf,
     extract_from_text,
 )
-from agent import bill_render, billing, business, inventory_db
+from agent import bill_render, billing, business, inventory_db, pending_actions
 from agent.inventory_db import inventory_overview
 from agent.logger import RunLogger
 from agent import admin_metrics, monitoring, sessions
 from agent.responder import Responder
 from agent.sessions import BEARER_USER
+from agent.tools import ToolManager
 from agent.transcript_log import append_turn, read_all as read_transcript
 from agent import usage_tracker
 
@@ -154,7 +157,13 @@ def _sniff_image_extension(data):
     return None
 
 
-responder = Responder()
+def _tool_manager(run_logger):
+    """A ToolManager for this request alone, so its calls are logged under
+    this request's run and person, never another one's."""
+    tool_manager = ToolManager()
+    tool_manager.set_logger(run_logger)
+    return tool_manager
+
 
 # One conversation history PER USER (keyed by signed-in email, or the
 # shared BEARER_USER label for token callers), not one list for everybody:
@@ -162,6 +171,16 @@ responder = Responder()
 # person's messages into another's context. In memory only, as before --
 # a restart clears it. DELETE /history clears just the caller's own.
 histories = {}
+
+# One lock per person, so two messages sent close together are answered in
+# order, each seeing the one before it in the history.
+_chat_locks = {}
+_chat_locks_guard = threading.Lock()
+
+
+def _chat_lock(user):
+    with _chat_locks_guard:
+        return _chat_locks.setdefault(user, threading.Lock())
 
 
 def _serialize_item_list(items):
@@ -205,13 +224,10 @@ def _serialize_item_list(items):
 
 
 class Handler(BaseHTTPRequestHandler):
-    # Idle-socket timeout, in seconds. This server is single-threaded on
-    # purpose (see the module docstring), which means ONE connection that
-    # opens and then never sends a request -- browsers do this routinely
-    # (speculative preconnects) -- would block the accept loop forever and
-    # make every other client hang with it (the recurring "page stuck at
-    # 10%" symptom). A socket timeout makes that stalled read raise and
-    # drop the connection instead. It only limits time spent waiting on the
+    # Idle-socket timeout, in seconds. Browsers routinely open a connection
+    # and never send a request on it (speculative preconnects); without a
+    # timeout each of those would hold a thread forever. Stalled reads raise
+    # and drop the connection instead. It only limits time spent waiting on the
     # network, not LLM calls: those run between socket operations.
     timeout = 15
 
@@ -867,9 +883,9 @@ class Handler(BaseHTTPRequestHandler):
             user=self.user, session_id=self.session_id, business_id=self.business_id,
             endpoint="sale_finalize",
         )
-        responder.tool_manager.set_logger(run_logger)
+        tool_manager = _tool_manager(run_logger)
 
-        result = responder.tool_manager.execute("finalize_sale", {
+        result = tool_manager.execute("finalize_sale", {
             "lines": body.get("lines"),
             "tax_rate": body.get("tax_rate"),
             "buyer": body.get("buyer"),
@@ -993,6 +1009,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path == "/chat":
             self._handle_chat()
+        elif self.path == "/actions/confirm":
+            self._handle_actions_confirm()
+        elif self.path == "/actions/cancel":
+            self._handle_actions_cancel()
         elif self.path == "/upload":
             self._handle_upload()
         elif self.path == "/import/confirm":
@@ -1040,17 +1060,23 @@ class Handler(BaseHTTPRequestHandler):
         if input_mode not in ("voice", "text"):
             input_mode = None
 
+        with _chat_lock(self.user):
+            self._run_chat(user_input, input_mode)
+
+    def _run_chat(self, user_input, input_mode):
         history = histories.get(self.user, [])
 
         run_logger = RunLogger(
             user_input, user=self.user, session_id=self.session_id, business_id=self.business_id,
             endpoint="chat"
         )
+        responder = Responder()
         responder.set_logger(run_logger)
 
         image_path = None
         items = None
         pending_new_item = None
+        proposed = None
         ui_action = None
 
         try:
@@ -1060,6 +1086,12 @@ class Handler(BaseHTTPRequestHandler):
             items = result.get("items")
             pending_new_item = result.get("pending_new_item")
             ui_action = result.get("ui_action")
+
+            if result.get("pending_actions"):
+                proposed = pending_actions.store(
+                    self.user, self.business_id, result["pending_actions"]
+                )
+
             status = "completed"
         except Exception as exc:
             reply = f"Something went wrong: {exc}"
@@ -1096,12 +1128,6 @@ class Handler(BaseHTTPRequestHandler):
 
         history.append({"user_input": user_input, "reply": reply})
         histories[self.user] = history
-        histories[self.user] = compact_history(
-            history,
-            keep_recent=KEEP_RECENT_TURNS,
-            trigger_at=COMPACT_TRIGGER_TURNS,
-            logger=run_logger,
-        )
 
         self._send_json(
             {
@@ -1113,9 +1139,23 @@ class Handler(BaseHTTPRequestHandler):
                 else None,
                 "items": _serialize_item_list(items),
                 "pending_new_item": pending_new_item,
+                "pending_actions": proposed,
                 "ui_action": ui_action,
             }
         )
+
+        # After the reply has gone out: summarizing is another LLM call, and
+        # if it fails the person must still see that their sale was recorded
+        # (or they'd send it again). It is retried on their next message.
+        try:
+            histories[self.user] = compact_history(
+                history,
+                keep_recent=KEEP_RECENT_TURNS,
+                trigger_at=COMPACT_TRIGGER_TURNS,
+                logger=run_logger,
+            )
+        except Exception as exc:
+            print(f"Couldn't summarize older chat turns: {exc}")
 
     def _handle_admin_api(self, path, query):
         """
@@ -1238,6 +1278,72 @@ class Handler(BaseHTTPRequestHandler):
 
         content_type = IMAGE_CONTENT_TYPES.get(path.suffix.lower(), "application/octet-stream")
         self._send_file(path, content_type)
+
+    def _handle_actions_confirm(self):
+        """
+        The person pressed Confirm (or said yes) on a change the chat
+        proposed. The only place a chat request changes the inventory.
+        """
+        body = self._json_or_400()
+
+        if body is None:
+            return
+
+        run_logger = RunLogger(
+            "[chat change confirmed]",
+            user=self.user, session_id=self.session_id, business_id=self.business_id,
+            endpoint="chat",
+        )
+
+        try:
+            results, newly_run = pending_actions.confirm(
+                body.get("id"), self.user, self.business_id,
+                _tool_manager(run_logger).execute, prices=body.get("prices"),
+            )
+        except pending_actions.PendingError as exc:
+            self._send_json({"error": str(exc)}, status=409)
+            return
+
+        saved = [r for r in results if r["ok"]]
+
+        if newly_run:
+            status = "completed" if len(saved) == len(results) else "failed"
+            run_logger.finalize(status)
+            monitoring.record_request_outcome(
+                "chat_confirm", status,
+                user_email=self.user, session_id=self.session_id, business_id=self.business_id,
+                run_id=run_logger.run_id, duration_seconds=run_logger.trace["duration_seconds"],
+            )
+
+        ids = list(dict.fromkeys(r["item_id"] for r in saved))
+        items = inventory_db.refresh_items([{"id": item_id} for item_id in ids])
+        self._send_json({"results": results, "items": _serialize_item_list(items)})
+
+        if newly_run:
+            self._remember("[The owner confirmed]", "; ".join(
+                f"{r['label']} {r['item']}: " + ("saved" if r["ok"] else f"NOT saved, {r['error']}")
+                for r in results
+            ))
+
+    def _handle_actions_cancel(self):
+        body = self._json_or_400()
+
+        if body is None:
+            return
+
+        try:
+            pending_actions.cancel(body.get("id"), self.user, self.business_id)
+        except pending_actions.PendingError as exc:
+            self._send_json({"error": str(exc)}, status=409)
+            return
+
+        self._send_json({"status": "cancelled"})
+        self._remember("[The owner cancelled]", "Nothing was changed.")
+
+    def _remember(self, user_input, reply):
+        """Tells the assistant's next turn what happened to its proposal."""
+        with _chat_lock(self.user):
+            histories.setdefault(self.user, []).append({"user_input": user_input, "reply": reply})
 
     def _handle_upload(self):
         """
@@ -1362,9 +1468,9 @@ class Handler(BaseHTTPRequestHandler):
             user=self.user, session_id=self.session_id, business_id=self.business_id,
             endpoint="import_confirm",
         )
-        responder.tool_manager.set_logger(run_logger)
+        tool_manager = _tool_manager(run_logger)
 
-        results = apply_import_items(items, responder.tool_manager)
+        results = apply_import_items(items, tool_manager)
 
         run_logger.finalize("completed")
         monitoring.record_import_outcome(
@@ -1411,9 +1517,9 @@ class Handler(BaseHTTPRequestHandler):
             user=self.user, session_id=self.session_id, business_id=self.business_id,
             endpoint=f"table_{tool_name}",
         )
-        responder.tool_manager.set_logger(run_logger)
+        tool_manager = _tool_manager(run_logger)
 
-        result = responder.tool_manager.execute(tool_name, arguments)
+        result = tool_manager.execute(tool_name, arguments)
 
         run_logger.finalize("completed" if result.get("success") else "failed")
         monitoring.record_request_outcome(
@@ -1477,9 +1583,9 @@ class Handler(BaseHTTPRequestHandler):
             user=self.user, session_id=self.session_id, business_id=self.business_id,
             endpoint="table_set_image",
         )
-        responder.tool_manager.set_logger(run_logger)
+        tool_manager = _tool_manager(run_logger)
 
-        result = responder.tool_manager.execute(
+        result = tool_manager.execute(
             "set_image", {"item": item, "image_path": f"product_images/{filename}"}
         )
 
@@ -1526,9 +1632,9 @@ class Handler(BaseHTTPRequestHandler):
             user=self.user, session_id=self.session_id, business_id=self.business_id,
             endpoint="confirm_add",
         )
-        responder.tool_manager.set_logger(run_logger)
+        tool_manager = _tool_manager(run_logger)
 
-        result = responder.tool_manager.execute("add_item", body)
+        result = tool_manager.execute("add_item", body)
 
         run_logger.finalize("completed" if result.get("success") else "failed")
         monitoring.record_request_outcome(
@@ -1621,7 +1727,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self.path == "/history":
-            histories.pop(self.user, None)
+            with _chat_lock(self.user):
+                histories.pop(self.user, None)
+
             self._send_json({"status": "cleared"})
         else:
             self._send_json({"error": "not found"}, status=404)
@@ -1629,6 +1737,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         # Quiet by default -- comment out to see request logs.
         pass
+
+
+def create_server(host, port):
+    return ThreadingHTTPServer((host, port), Handler)
 
 
 def main():
@@ -1642,7 +1754,7 @@ def main():
             "in .env (see .env.example) before running this."
         )
 
-    server = HTTPServer((HOST, PORT), Handler)
+    server = create_server(HOST, PORT)
 
     print(f"Inventory agent listening on http://{HOST}:{PORT}")
     print(f"LLM provider: {LLM_PROVIDER} (model: {DEFAULT_MODEL})")
