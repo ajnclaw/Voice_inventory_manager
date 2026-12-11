@@ -102,6 +102,15 @@ ALLOW_BUSINESS_REGISTRATION = os.environ.get(
     "ALLOW_BUSINESS_REGISTRATION", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 
+# How much AI one business may use per day (the day turns over at midnight in
+# ADMIN_TIMEZONE), so no single shop can run up the bill. 0 = no limit.
+AI_MESSAGES_PER_DAY = int(os.environ.get("AI_MESSAGES_PER_DAY", "200"))
+AI_SCANS_PER_DAY = int(os.environ.get("AI_SCANS_PER_DAY", "30"))
+
+# The longest chat message accepted. Without it the daily limit would mean
+# little: one message could be a whole book.
+MAX_CHAT_CHARS = 2000
+
 # A "session" is a run of one user's activity with no gap longer than
 # this. The signed cookie itself lives for SESSION_TTL_DAYS, far too long
 # to mean "one sitting", so sessions are tracked server-side (see

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#12224f">
 <meta name="mobile-web-app-capable" content="yes">
-<title>Shop Inventory Assistant</title>
+<title>Bolnabro</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@500;600;700&display=swap">
@@ -99,7 +99,8 @@
     flex: none;
   }
 
-  #menu-btn { margin-right: -10px; }
+  #menu-btn { margin-right: -10px; position: relative; }
+  #menu-btn.has-news::after { content: ""; position: absolute; top: 8px; right: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 
   .tabs { display: none; gap: 4px; background: rgba(255, 255, 255, 0.12); border-radius: var(--r); padding: 4px; }
   #app.ready .tabs { display: flex; }
@@ -392,19 +393,60 @@
   #bills-view > .btn { width: 100%; margin-bottom: 14px; }
 
   /* ---- Sign-in and registration ------------------------------------------ */
-  #setup { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 24px; gap: 14px; text-align: center; }
-  #setup p { max-width: 340px; margin: 0; font-size: 17px; }
-  #setup input, #setup button { width: 100%; max-width: 340px; }
-  #setup button { min-height: 56px; border-radius: var(--r); border: 0; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; }
-  #setup .link-btn { background: none; color: var(--text-dim); font-size: 16px; font-weight: 600; text-decoration: underline; min-height: 44px; }
-  #setup-error { color: var(--error); font-weight: 600; min-height: 22px; }
-  #google-section, #token-section { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; }
+  #app:has(#setup:not(.hidden)) { max-width: none; background: var(--dark); }
+  #app:has(#setup:not(.hidden)) > header { display: none; }
+  #setup { flex: 1; overflow-y: auto; background: var(--dark); color: #ffffff; }
+  .landing { min-height: 100%; max-width: 1080px; margin: 0 auto; padding: calc(20px + env(safe-area-inset-top)) 22px calc(22px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 24px; }
+  .brand { font-family: var(--head); font-size: 28px; line-height: 1; }
+  .pitch { margin-top: auto; }
+  .pitch h2 { margin: 0 0 18px; font-family: var(--head); font-size: clamp(58px, 18.5vw, 108px); line-height: 0.92; text-wrap: balance; }
+  .pitch p { margin: 0; max-width: 24em; font-size: 19px; color: #d5dcf0; }
+  .sample { max-width: 380px; width: 100%; }
+  .said { display: flex; align-items: center; gap: 10px; background: var(--accent); color: var(--on-accent); font-size: 20px; font-weight: 700; padding: 14px 16px; border-radius: 16px 16px 16px 0; width: fit-content; }
+  .got { background: var(--panel); color: var(--text); border-radius: var(--r); padding: 14px 16px; margin: 10px 0 0 28px; display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 6px 16px; font-size: 16px; }
+  .got > b { grid-column: 1 / -1; font-size: 18px; }
+  .signin { margin-bottom: auto; width: 100%; max-width: 380px; }
+  .signin p { margin: 10px 0 0; font-size: 16px; color: #d5dcf0; }
+  .legal a { color: inherit; }
+  #gate .legal { font-size: 16px; }
+  #google-button { min-height: 44px; color-scheme: light; }
+  #setup button { width: 100%; min-height: 56px; border-radius: var(--r); border: 0; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; }
+  #setup input { color: var(--text); margin: 10px 0; }
+  #setup-error { color: #ffc9b0; font-weight: 600; margin-top: 10px; }
+  #setup-error:empty { display: none; }
+  @media (min-width: 860px) {
+    .landing { display: grid; grid-template-columns: 1.25fr 1fr; grid-template-rows: auto 1fr auto auto 1fr; column-gap: 56px; }
+    .brand { grid-column: 1 / -1; }
+    .pitch { grid-area: 3 / 1; margin: 0; }
+    .signin { grid-area: 4 / 1; margin: 0; }
+    .sample { grid-area: 3 / 2 / 5 / 3; align-self: center; }
+  }
+
   #gate { flex: 1; overflow-y: auto; padding: 24px 16px; max-width: 560px; width: 100%; margin: 0 auto; }
   #gate h2 { margin: 0 0 6px; font-family: var(--head); font-size: 36px; line-height: 1; }
   #gate p { color: var(--text-dim); font-size: 17px; }
   #gate .field { margin-bottom: 14px; }
   #gate .actions { display: flex; margin-top: 12px; }
   #gate .actions .btn { flex: 1; }
+  #gate .actions { gap: 10px; }
+  #gate .offers + .actions { position: sticky; bottom: -24px; background: var(--bg); padding: 12px 0 24px; margin-bottom: -24px; }
+  #gate .sub { margin: 0 0 20px; }
+  .choice { display: block; width: 100%; text-align: left; background: var(--panel); border: 2px solid transparent; border-radius: var(--r); padding: 18px; margin-bottom: 12px; font-size: 16px; color: var(--text-dim); }
+  .choice b { display: block; font-size: 21px; color: var(--text); margin-bottom: 2px; }
+  .choice:hover { border-color: var(--dark); }
+  .offer { background: var(--panel); border-radius: var(--r); padding: 16px; margin-bottom: 10px; }
+  .offer q { display: inline-block; quotes: none; background: var(--dark); color: #ffffff; font-weight: 700; font-size: 17px; padding: 8px 14px; border-radius: 14px 14px 14px 0; margin-bottom: 10px; }
+  .offer b { display: block; font-size: 18px; }
+  #gate .offer p { margin: 2px 0 0; font-size: 16px; }
+  #gate .note { font-size: 16px; margin-top: 18px; }
+  #gate details { margin: 4px 0 14px; }
+  #gate summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; text-decoration: underline; }
+  .steps { list-style: none; margin: 18px 0; padding: 0; background: var(--panel); border-radius: var(--r); }
+  .steps li { display: flex; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); font-size: 17px; color: var(--text-dim); }
+  .steps li:last-child { border-bottom: 0; }
+  .steps li > span { width: 24px; flex: none; color: var(--ok); font-weight: 700; }
+  .steps li.now { color: var(--text); font-weight: 700; }
+  .steps li.now > span { color: var(--accent); }
 
   @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 </style>
@@ -414,7 +456,7 @@
 <div id="app">
   <header>
     <div class="title-row">
-      <h1 id="app-title">Shop Inventory</h1>
+      <h1 id="app-title">Bolnabro</h1>
       <button id="menu-btn" class="icon-btn hidden" type="button" aria-label="Menu" aria-haspopup="dialog"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0"/></svg></button>
     </div>
     <nav class="tabs" aria-label="Sections">
@@ -424,22 +466,33 @@
     </nav>
   </header>
 
-  <!-- Shown until signed in: Google sign-in when the server has it
-       configured, with the access token as a fallback -->
+  <!-- Shown until signed in. One Google button both signs in and signs up.
+       The access-token form appears only on a server without Google sign-in. -->
   <div id="setup">
-    <div id="google-section" class="hidden">
-      <p>Sign in with the Google account that's allowed to use this shop's
-         inventory.</p>
-      <div id="google-button"></div>
-      <button id="show-token-btn" class="link-btn">Use an access token instead</button>
+    <div class="landing">
+      <div class="brand">Bolnabro</div>
+      <div class="pitch">
+        <h2 id="slogan">Bas bolo aur ho&nbsp;gaya.</h2>
+        <p id="slogan-sub">Say what you sold and your stock updates. Make a bill in seconds.</p>
+      </div>
+      <div class="sample" aria-hidden="true">
+        <div class="said"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4"/></svg>3 oil filter becha</div>
+        <div class="got"><b>Sale: 3 × Oil Filter</b><span>Total <b>₹450</b></span><span>Stock <b>10 → 7</b></span></div>
+      </div>
+      <div class="signin">
+        <div id="google-section" class="hidden">
+          <div id="google-button"></div>
+          <p>New here? This also creates your account.</p>
+          <p class="legal"><a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy</a></p>
+        </div>
+        <div id="token-section" class="hidden">
+          <p>Enter the access token for this server.</p>
+          <input id="token-input" type="password" placeholder="Access token" autocomplete="off">
+          <button id="token-save">Save and connect</button>
+        </div>
+        <div id="setup-error" role="alert"></div>
+      </div>
     </div>
-    <div id="token-section" class="hidden">
-      <p>Enter the access token for this shop's inventory server. You only
-         need to do this once on this device.</p>
-      <input id="token-input" type="password" placeholder="Access token" autocomplete="off">
-      <button id="token-save">Save and connect</button>
-    </div>
-    <div id="setup-error"></div>
   </div>
 
   <!-- The signed-in app: three views over one dock, hidden until signed in.
@@ -629,7 +682,6 @@
   const googleSection = document.getElementById("google-section");
   const googleButton = document.getElementById("google-button");
   const tokenSection = document.getElementById("token-section");
-  const showTokenBtn = document.getElementById("show-token-btn");
   const signoutBtn = document.getElementById("signout-btn");
   const attachBtn = document.getElementById("attach-btn");
   const fileInput = document.getElementById("file-input");
@@ -836,7 +888,14 @@
   async function showAdminLinkIfAdmin() {
     try {
       const me = await (await fetch("/auth/me")).json();
-      if (me.admin) document.getElementById("admin-btn").classList.remove("hidden");
+      if (!me.admin) return;
+
+      const waiting = me.shops_waiting || 0;
+      const adminBtn = document.getElementById("admin-btn");
+      adminBtn.classList.remove("hidden");
+      adminBtn.textContent = "Admin dashboard" + (waiting ? " (" + waiting + (waiting === 1 ? " shop" : " shops") + " waiting)" : "");
+      menuBtn.classList.toggle("has-news", waiting > 0);
+      menuBtn.setAttribute("aria-label", waiting ? "Menu, new shops are waiting for approval" : "Menu");
     } catch (e) {
       // No admin button; nothing else depends on it.
     }
@@ -881,9 +940,10 @@
         callback: onGoogleCredential,
       });
       google.accounts.id.renderButton(googleButton, {
-        theme: "filled_blue",
+        theme: "outline",
         size: "large",
-        text: "signin_with",
+        text: "continue_with",
+        width: Math.min(340, googleButton.clientWidth || 320),
       });
     };
     script.onerror = function () {
@@ -1565,6 +1625,13 @@
       throw new Error("unauthorized");
     }
 
+    if (response.status === 429) {
+      // A daily limit: the server's own words say which one.
+      const err = new Error((await response.json()).error);
+      err.limit = true;
+      throw err;
+    }
+
     if (!response.ok) {
       throw new Error("Request failed: " + response.status);
     }
@@ -1735,12 +1802,6 @@
 
   tokenInput.addEventListener("keydown", function (e) {
     if (e.key === "Enter") tokenSave.click();
-  });
-
-  showTokenBtn.addEventListener("click", function () {
-    googleSection.classList.add("hidden");
-    tokenSection.classList.remove("hidden");
-    tokenInput.focus();
   });
 
   signoutBtn.addEventListener("click", signOut);
@@ -2359,7 +2420,7 @@
       pending.remove();
 
       if (err.message !== "unauthorized") {
-        addMessage("error", "Couldn't read that file: " + err.message);
+        addMessage("error", err.limit ? err.message : "Couldn't read that file: " + err.message);
       }
     } finally {
       pendingHint = null;
@@ -3036,7 +3097,12 @@
       if (err.message === "unauthorized") return;
     }
 
-    const biz = me && me.business;
+    if (!me) {
+      showGate(null);
+      return;
+    }
+
+    const biz = me.business;
 
     if (biz && biz.status === "active") {
       setBusiness(biz);
@@ -3051,9 +3117,9 @@
 
   function setBusiness(biz) {
     currentBusiness = biz;
-    appTitle.textContent = biz && biz.name ? biz.name : "Shop Inventory";
+    appTitle.textContent = biz && biz.name ? biz.name : "Bolnabro";
     document.getElementById("biz-btn").classList.toggle("hidden", !(biz && biz.role === "admin"));
-    document.title = (biz && biz.name ? biz.name + " - " : "") + "Shop Inventory Assistant";
+    document.title = (biz && biz.name ? biz.name + " - " : "") + "Bolnabro";
   }
 
   function showGate(me) {
@@ -3075,62 +3141,156 @@
         suspended: "This business is suspended. Contact the system admin.",
       };
 
-      gateEl.appendChild(mk("h2", { text: biz.name }));
-      gateEl.appendChild(mk("p", { text: messages[biz.status] || "This business can't be used right now." }));
-      gateEl.appendChild(mk("div", { class: "actions" },
-        mk("button", { class: "btn primary", type: "button", text: "Check again", onclick: enterApp })));
+      if (biz.status === "pending") {
+        gatePage("You're registered", biz.name + " is on Bolnabro. One check from us and you can start.",
+          mk("ul", { class: "steps" },
+            mk("li", null, mk("span", { text: "✓" }), "Shop registered"),
+            mk("li", { class: "now" }, mk("span", { text: "●" }), "We check your details"),
+            mk("li", null, mk("span"), "Start selling by voice")),
+          gateButtons(["Check again", enterApp]));
+        return;
+      }
+
+      gatePage(biz.name, messages[biz.status] || "This business can't be used right now.", gateButtons(["Check again", enterApp]));
       return;
     }
 
-    if (me && me.can_register) {
-      renderRegisterForm(me.email);
+    if (!me) {
+      gatePage("Couldn't connect", "Check your internet and try again.", gateButtons(["Try again", enterApp]));
       return;
     }
 
-    gateEl.appendChild(mk("h2", { text: "No business linked to this account" }));
-    gateEl.appendChild(mk("p", { text: "Ask the admin of your business to add " + ((me && me.email) || "your email") + " to their team, then sign in again." }));
+    if (me.can_register) {
+      const role = savedRole(me.email);
+      if (role === "customer") renderCustomer(me);
+      else if (role === "shopkeeper") renderOffers(me);
+      else renderRoleChoice(me);
+      return;
+    }
+
+    gatePage("No business linked to this account", "Ask the admin of your business to add " + (me.email || "your email") + " to their team, then sign in again.");
   }
 
-  function renderRegisterForm(email) {
-    const fields = {};
-    const errorEl = mk("div", { class: "sale-error" });
+  // ---- First sign-in: shopkeeper or customer, what Bolnabro does, then the
+  // registration form. Asked once per person on this device; a wrong tap can
+  // be changed on the next screen. Nothing reaches the server until the form
+  // is sent.
+
+  const OFFERS = [
+    ["3 oil filter becha", "Sell by speaking", "Say it and check it. Your stock updates when you confirm."],
+    ["Bill banao", "Bills in seconds", "Print it or download a PDF, with your shop's name and GSTIN."],
+    ["Kya khatam ho raha hai?", "Know your stock", "Ask what's left and what's running low."],
+    ["Scan bill", "Add stock from a photo", "Take a photo of a supplier's bill and check the list it reads."],
+  ];
+
+  function roleKey(email) { return "bolnabro_role:" + (email || ""); }
+  function savedRole(email) { return localStorage.getItem(roleKey(email)); }
+
+  function pickRole(me, role) {
+    localStorage.setItem(roleKey(me.email), role);
+    showGate(me);
+  }
+
+  function gatePage(title, text) {
+    const heading = mk("h2", { text: title, tabindex: "-1" });
+    gateEl.replaceChildren(heading, mk("p", { class: "sub", text: text }));
+    Array.from(arguments).slice(2).forEach(function (n) { if (n) gateEl.appendChild(n); });
+    gateEl.scrollTop = 0;
+    heading.focus();
+  }
+
+  // Each button is [label, action]; the last one is the main one.
+  function gateButtons() {
+    const list = Array.from(arguments);
+    return mk("div", { class: "actions" }, list.map(function (b, i) {
+      return mk("button", { class: "btn" + (i === list.length - 1 ? " primary" : ""), type: "button", text: b[0], onclick: b[1] });
+    }));
+  }
+
+  function renderRoleChoice(me) {
+    gatePage("Welcome to Bolnabro", "Are you a shopkeeper or a customer?",
+      mk("button", { class: "choice", type: "button", onclick: function () { pickRole(me, "shopkeeper"); } },
+        mk("b", { text: "I'm a shopkeeper" }), "I want to run my shop with Bolnabro"),
+      mk("button", { class: "choice", type: "button", onclick: function () { pickRole(me, "customer"); } },
+        mk("b", { text: "I'm a customer" }), "I want to buy from shops"),
+      mk("p", { class: "note", text: "Work at a shop that's already here? Ask the owner to add " + me.email + " to their team." }));
+  }
+
+  function renderCustomer(me) {
+    gatePage("Coming soon for customers", "Bolnabro is for shopkeepers right now. We're working on something for customers too.",
+      gateButtons(["I run a shop", function () { pickRole(me, "shopkeeper"); }]));
+  }
+
+  function renderOffers(me) {
+    gatePage("Run your shop by talking", "Here's what Bolnabro does for you.",
+      mk("div", { class: "offers" }, OFFERS.map(function (o) {
+        return mk("div", { class: "offer" }, mk("q", { text: o[0] }), mk("b", { text: o[1] }), mk("p", { text: o[2] }));
+      })),
+      gateButtons(["Back", function () { localStorage.removeItem(roleKey(me.email)); renderRoleChoice(me); }],
+        ["Register my shop", function () { renderRegisterForm(me, { email: me.email }, 1); }]));
+  }
+
+  // Two short pages; `draft` carries what was typed between them.
+  function renderRegisterForm(me, draft, page) {
+    const errorEl = mk("div", { class: "sale-error", role: "alert" });
 
     function field(key, label, opts) {
       opts = opts || {};
-      fields[key] = mk("input", { type: opts.type || "text", autocomplete: opts.autocomplete || "off", maxlength: opts.max || 120, value: opts.value || "" });
-      return mk("div", { class: "field" }, mk("label", { text: label }), fields[key]);
+      const input = mk("input", { id: "reg-" + key, type: opts.type || "text", autocomplete: opts.autocomplete || "off", maxlength: opts.max || 120, value: draft[key] || "" });
+      input.addEventListener("input", function () { draft[key] = input.value; errorEl.textContent = ""; });
+      return mk("div", { class: "field" }, mk("label", { for: "reg-" + key, text: label }), input);
     }
 
-    gateEl.appendChild(mk("h2", { text: "Register your business" }));
-    gateEl.appendChild(mk("p", { text: "These details are printed on every bill you make. A system admin approves new businesses before they can be used. You will be the business admin and can add your team afterwards." }));
-    gateEl.appendChild(field("name", "Business name"));
-    gateEl.appendChild(field("street", "Street address", { max: 160 }));
-    gateEl.appendChild(field("city", "City", { max: 80 }));
-    gateEl.appendChild(mk("div", { class: "field-row" },
-      field("state", "State", { max: 80 }), field("postal_code", "PIN / postal code", { max: 12 })));
-    gateEl.appendChild(field("phone", "Phone", { type: "tel", max: 20, autocomplete: "tel" }));
-    gateEl.appendChild(field("email", "Business email", { type: "email", max: 254, value: email || "" }));
-    gateEl.appendChild(field("gstin", "GSTIN (optional)", { max: 20, autocomplete: "off" }));
-    gateEl.appendChild(field("pan", "PAN (optional)", { max: 12, autocomplete: "off" }));
-    gateEl.appendChild(errorEl);
+    function missing(keys) {
+      const bad = keys.find(function (k) { return !(draft[k[0]] || "").trim(); });
+      if (!bad) return false;
+      errorEl.textContent = bad[1];
+      document.getElementById("reg-" + bad[0]).focus();
+      return true;
+    }
 
-    const submit = mk("button", { class: "btn primary", type: "button", text: "Submit for approval" });
-    submit.addEventListener("click", async function () {
+    if (page === 1) {
+      gatePage("Register your shop", "Step 1 of 2. This is printed on your bills.",
+        field("name", "Shop name", { autocomplete: "organization" }),
+        field("phone", "Shop phone number", { type: "tel", max: 20, autocomplete: "tel" }),
+        errorEl,
+        gateButtons(["Back", function () { renderOffers(me); }], ["Next", function () {
+          if (missing([["name", "Enter your shop's name."], ["phone", "Enter a phone number."]])) return;
+          if (!/^[0-9+()\-\s]{6,20}$/.test(draft.phone.trim()) || draft.phone.replace(/\D/g, "").length < 10) {
+            errorEl.textContent = "That phone number doesn't look right. Enter at least 10 digits.";
+            document.getElementById("reg-phone").focus();
+            return;
+          }
+          renderRegisterForm(me, draft, 2);
+        }]));
+      return;
+    }
+
+    const buttons = gateButtons(["Back", function () { renderRegisterForm(me, draft, 1); }], ["Register", async function () {
       errorEl.textContent = "";
-      const payload = {};
-      Object.keys(fields).forEach(function (key) { payload[key] = fields[key].value; });
+      if (missing([["street", "Enter your shop's address."], ["city", "Enter your city."]])) return;
+      const submit = buttons.lastChild;
       submit.disabled = true;
 
       try {
-        await apiJson("/business/register", "POST", payload);
+        await apiJson("/business/register", "POST", draft);
         enterApp();
       } catch (err) {
         if (err.message !== "unauthorized") errorEl.textContent = err.message;
         submit.disabled = false;
       }
-    });
+    }]);
 
-    gateEl.appendChild(mk("div", { class: "actions" }, submit));
+    gatePage("Where is your shop?", "Step 2 of 2.",
+      field("street", "Shop address", { max: 160, autocomplete: "street-address" }),
+      field("city", "City or town", { max: 80, autocomplete: "address-level2" }),
+      mk("div", { class: "field-row" },
+        field("state", "State", { max: 80, autocomplete: "address-level1" }), field("postal_code", "PIN code", { max: 12, autocomplete: "postal-code" })),
+      mk("details", { open: !!(draft.gstin || draft.pan) }, mk("summary", { text: "Add GST details (optional)" }),
+        field("gstin", "GSTIN", { max: 20 }), field("pan", "PAN", { max: 12 })),
+      mk("p", { class: "legal" }, "By registering you agree to Bolnabro's ",
+        mk("a", { href: "/terms", target: "_blank", text: "terms" }), " and ", mk("a", { href: "/privacy", target: "_blank", text: "privacy policy" }), "."),
+      errorEl, buttons);
   }
 
   // ---- Guided sale ------------------------------------------------------

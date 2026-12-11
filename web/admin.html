@@ -218,6 +218,7 @@
     .kpi .value { font-size: 21px; }
     .hrow { grid-template-columns: minmax(60px, 34%) 1fr auto; }
   }
+  .banner.waiting { font-size: 16px; font-weight: 600; border-left: 5px solid var(--warn); }
   @media print { .topbar { position: static; } details.session { break-inside: avoid; } }
 </style>
 </head>
@@ -465,9 +466,13 @@
       try {
         const d = await api("/admin/api/businesses");
         const waiting = d.businesses.filter(function (b) { return b.status === "pending"; }).length;
+        if (body.isConnected && nav.firstChild) {
+          nav.firstChild.textContent = "Businesses" + (waiting ? " (" + waiting + ")" : "");
+          document.title = (waiting ? "(" + waiting + ") " : "") + "Shop Admin";
+        }
         body.replaceChildren.apply(body, [
           d.registration_open ? null : notice("Registration is switched off (ALLOW_BUSINESS_REGISTRATION), so nobody new can register."),
-          waiting ? notice(num(waiting) + " registration" + (waiting === 1 ? " is" : "s are") + " waiting for your approval.") : null,
+          waiting ? h("div", { class: "banner waiting" }, num(waiting) + " registration" + (waiting === 1 ? " is" : "s are") + " waiting for your approval. Check the details below, then Approve or Reject.") : null,
           table([
             { label: "Business", wrap: true, render: function (b) {
                 return h("div", null, h("strong", null, b.name), h("div", { class: "muted" }, [b.street, b.city].filter(Boolean).join(", ")), h("div", { class: "muted" }, [b.phone, b.email].filter(Boolean).join(" · ")));
@@ -477,6 +482,11 @@
             { label: "Team", num: true, render: function (b) { return b.id === 1 ? "server list + " + num(b.members) : num(b.members); } },
             { label: "Items", num: true, render: function (b) { return num(b.items); } },
             { label: "Bills", num: true, render: function (b) { return num(b.bills); } },
+            { label: "AI today", num: true, render: function (b) {
+                const use = d.ai_used_today[b.id] || {};
+                const row = function (kind, label) { const n = use[kind] || 0, cap = d.ai_limits[kind]; return h("div", { class: cap && n >= cap ? "chip bad" : "" }, num(n) + (cap ? " / " + num(cap) : "") + " " + label); };
+                return h("div", null, row("message", "messages"), row("scan", "scans"));
+              } },
             { label: "Last bill", render: function (b) { return b.last_bill_at ? dt(b.last_bill_at) : NO; } },
             { label: "", render: actions }
           ], d.businesses)].filter(Boolean));

@@ -545,6 +545,12 @@ def list_businesses():
     ]
 
 
+def count_pending():
+    """How many new registrations are waiting for a system admin."""
+    with inventory_db._connect() as conn:
+        return conn.execute("SELECT COUNT(*) FROM businesses WHERE status = 'pending'").fetchone()[0]
+
+
 def business_names():
     """{id: name} for labelling rows in the admin dashboard."""
     with inventory_db._connect() as conn:

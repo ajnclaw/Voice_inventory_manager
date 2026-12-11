@@ -805,7 +805,7 @@ class AdminServerTests(unittest.TestCase):
         _, bob = self.request("GET", "/auth/me", headers=self.cookie(BOB))
         _, alice = self.request("GET", "/auth/me", headers=self.cookie(ALICE))
         self.assertEqual(bob, {"signed_in": True, "email": BOB})
-        self.assertEqual(alice, {"signed_in": True, "email": ALICE, "admin": True})
+        self.assertEqual(alice, {"signed_in": True, "email": ALICE, "admin": True, "shops_waiting": 0})
 
     def test_cross_user_endpoints_are_closed_to_non_admins(self):
         for path in ("/usage", "/transcript", "/stats"):

@@ -186,7 +186,7 @@ TOOL_SCHEMAS = [
                     },
                     "category": {
                         "type": "string",
-                        "description": "Optional free-text category, e.g. 'tractor part'.",
+                        "description": "Optional free-text category, e.g. 'spices' or 'spare parts'.",
                     },
                     "unit": {
                         "type": "string",

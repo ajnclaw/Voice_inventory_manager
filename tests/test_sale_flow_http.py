@@ -774,5 +774,82 @@ class ChatCannotMakeBillsTests(HttpCase):
         self.assertIn("cannot create or finalize a bill", responder_module.SYSTEM_PROMPT)
 
 
+class OpenToEveryShopTests(HttpCase):
+    def limits(self, **values):
+        for name, value in values.items():
+            patch = mock.patch.object(self.agent_server, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def say(self, email, text="hello"):
+        return self.post("/chat", email, {"message": text})[1]
+
+    def test_messages_stop_at_the_daily_limit_without_calling_the_ai(self):
+        self.limits(AI_MESSAGES_PER_DAY=2)
+        with mock.patch.object(responder_module, "chat", side_effect=lambda *a, **k: llm_turn(content="ok")) as ai:
+            replies = [self.say(OWNER)["status"] for _ in range(4)]
+        self.assertEqual(replies, ["completed", "completed", "limited", "limited"])
+        self.assertEqual(ai.call_count, 2)
+
+    def test_a_team_shares_one_limit_but_shops_do_not(self):
+        self.limits(AI_MESSAGES_PER_DAY=1)
+        self.make_business(NEWBIZ)
+        with mock.patch.object(responder_module, "chat", side_effect=lambda *a, **k: llm_turn(content="ok")):
+            self.assertEqual(self.say(OWNER)["status"], "completed")
+            self.assertEqual(self.say(LEGACY_OP)["status"], "limited")
+            self.assertEqual(self.say(NEWBIZ)["status"], "completed")
+
+    def test_the_limit_starts_again_the_next_day_and_zero_means_none(self):
+        from agent import usage_tracker
+
+        with mock.patch.object(usage_tracker, "_today", return_value="2026-01-01"):
+            self.assertTrue(usage_tracker.reserve_ai_use(7, "message", 1))
+            self.assertFalse(usage_tracker.reserve_ai_use(7, "message", 1))
+            self.assertTrue(usage_tracker.reserve_ai_use(7, "scan", 1))
+            self.assertTrue(usage_tracker.reserve_ai_use(7, "message", 0))
+        with mock.patch.object(usage_tracker, "_today", return_value="2026-01-02"):
+            self.assertTrue(usage_tracker.reserve_ai_use(7, "message", 1))
+
+    def test_requests_arriving_together_cannot_pass_the_limit(self):
+        from agent import usage_tracker
+
+        allowed = []
+        threads = [threading.Thread(target=lambda: allowed.append(usage_tracker.reserve_ai_use(7, "message", 5))) for _ in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual((len(allowed), sum(allowed)), (20, 5))
+
+    def test_scans_have_their_own_limit(self):
+        self.limits(AI_SCANS_PER_DAY=1)
+        body = {"filename": "a.csv", "mime_type": "text/csv", "content_base64": "YQ=="}
+        with mock.patch.object(self.agent_server, "extract_from_text", return_value={"items": [], "summary": ""}) as ai:
+            self.assertEqual(self.post("/upload", OWNER, body)[0].status, 200)
+            response, data = self.post("/upload", OWNER, body)
+        self.assertEqual((response.status, ai.call_count), (429, 1))
+        self.assertIn("1 scans", data["error"])
+
+    def test_an_enormous_message_never_reaches_the_ai(self):
+        with mock.patch.object(responder_module, "chat") as ai:
+            self.assertEqual(self.say(OWNER, "a" * 2001)["status"], "too_long")
+        ai.assert_not_called()
+
+    def test_only_an_admin_is_told_how_many_shops_wait(self):
+        self.make_business(NEWBIZ, approve=False)
+        self.assertEqual(self.get("/auth/me", OWNER)[1]["shops_waiting"], 1)
+        self.assertNotIn("shops_waiting", self.get("/auth/me", LEGACY_OP)[1])
+        self.assertIn("ai_used_today", self.get("/admin/api/businesses", OWNER)[1])
+
+    def test_privacy_and_terms_are_public(self):
+        for path in ("/privacy", "/terms"):
+            response, data = self.request("GET", path, raw=True)
+            self.assertEqual(response.status, 200)
+            self.assertIn(b"Bolnabro", data)
+
+    def test_the_ai_is_not_told_what_kind_of_shop_it_is(self):
+        self.assertNotIn("farm", responder_module.SYSTEM_PROMPT)
+
+
 if __name__ == "__main__":
     unittest.main()

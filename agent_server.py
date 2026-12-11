@@ -53,7 +53,10 @@ from agent.compactor import compact_history
 from agent.config import (
     ADMIN_GOOGLE_EMAILS,
     AGENT_API_TOKEN,
+    AI_MESSAGES_PER_DAY,
+    AI_SCANS_PER_DAY,
     ALLOW_BUSINESS_REGISTRATION,
+    MAX_CHAT_CHARS,
     ALLOWED_GOOGLE_EMAILS,
     DEFAULT_MODEL,
     GOOGLE_AUTH_ENABLED,
@@ -104,6 +107,12 @@ COMPACT_TRIGGER_TURNS = 10
 # into this file on disk. Everything that actually touches inventory
 # data (/chat, /health, DELETE /history) still requires it.
 WEB_INDEX = (PROJECT_ROOT / "web" / "index.html").read_text(encoding="utf-8")
+
+# Public for the same reason: people read these before they sign up.
+WEB_PAGES = {
+    "/privacy": (PROJECT_ROOT / "web" / "privacy.html").read_text(encoding="utf-8"),
+    "/terms": (PROJECT_ROOT / "web" / "terms.html").read_text(encoding="utf-8"),
+}
 
 # The admin page's HTML is NOT public like the page above: GET /admin only
 # serves it to a signed-in admin (see Handler._require_admin). Its data
@@ -532,6 +541,10 @@ class Handler(BaseHTTPRequestHandler):
 
         url = urlparse(self.path)
 
+        if url.path in WEB_PAGES:
+            self._send_html(WEB_PAGES[url.path])
+            return
+
         if url.path == "/admin":
             if self._require_admin(page=True):
                 self._send_html(WEB_ADMIN)
@@ -561,6 +574,7 @@ class Handler(BaseHTTPRequestHandler):
             # link; absent (not false) for everyone else.
             if GOOGLE_AUTH_ENABLED and email in ADMIN_GOOGLE_EMAILS:
                 payload["admin"] = True
+                payload["shops_waiting"] = business.count_pending()
 
             self._send_json(payload)
             return
@@ -1052,6 +1066,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "missing 'message'"}, status=400)
             return
 
+        if len(user_input) > MAX_CHAT_CHARS:
+            self._send_json({
+                "reply": "Yeh message bahut lamba hai. Thoda chhota karke bolo.",
+                "status": "too_long",
+            })
+            return
+
         # How the message arrived, as reported by the page: "voice" when it
         # came from the mic button, else "text". Anything else (or a
         # client that doesn't say, like curl) is recorded as unknown.
@@ -1061,6 +1082,15 @@ class Handler(BaseHTTPRequestHandler):
             input_mode = None
 
         with _chat_lock(self.user):
+            # A normal reply rather than an error, so it is also read aloud.
+            if not usage_tracker.reserve_ai_use(self.business_id, "message", AI_MESSAGES_PER_DAY):
+                self._send_json({
+                    "reply": f"Aaj ke {AI_MESSAGES_PER_DAY} messages poore ho gaye, kal phir baat "
+                    "karte hain. Tab tak Stock aur Bills se kaam kar sakte ho.",
+                    "status": "limited",
+                })
+                return
+
             self._run_chat(user_input, input_mode)
 
     def _run_chat(self, user_input, input_mode):
@@ -1177,6 +1207,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({
                 "businesses": business.list_businesses(),
                 "registration_open": bool(ALLOW_BUSINESS_REGISTRATION),
+                "ai_used_today": usage_tracker.ai_use_today(),
+                "ai_limits": {"message": AI_MESSAGES_PER_DAY, "scan": AI_SCANS_PER_DAY},
             })
         elif path == "/admin/api/overview":
             overview = admin_metrics.overview(days=days, **who)
@@ -1376,6 +1408,13 @@ class Handler(BaseHTTPRequestHandler):
             raw_bytes = base64.b64decode(content_b64)
         except Exception:
             self._send_json({"error": "invalid base64 content"}, status=400)
+            return
+
+        if not usage_tracker.reserve_ai_use(self.business_id, "scan", AI_SCANS_PER_DAY):
+            self._send_json(
+                {"error": f"Your shop has used today's {AI_SCANS_PER_DAY} scans. Try again tomorrow, or add stock by hand."},
+                status=429,
+            )
             return
 
         run_logger = RunLogger(
