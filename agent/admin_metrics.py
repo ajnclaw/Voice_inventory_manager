@@ -95,12 +95,7 @@ WORST_TURNS = 25
 
 
 def _tz():
-    from zoneinfo import ZoneInfo
-
-    try:
-        return ZoneInfo(config.ADMIN_TIMEZONE)
-    except Exception:
-        return timezone.utc
+    return config.shop_timezone()
 
 
 def _parse(timestamp):

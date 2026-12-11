@@ -22,7 +22,6 @@ import threading
 import unittest
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
-from http.server import HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -663,7 +662,7 @@ class AdminServerTests(unittest.TestCase):
         for patch in cls.patches:
             patch.start()
 
-        cls.server = HTTPServer(("127.0.0.1", 0), agent_server.Handler)
+        cls.server = agent_server.create_server("127.0.0.1", 0)
         cls.port = cls.server.server_address[1]
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
 
@@ -715,8 +714,8 @@ class AdminServerTests(unittest.TestCase):
     def chat(self, email, message, input_mode=None, seen=None):
         agent_server = self.agent_server
 
-        def fake_respond(user_input, history=None, **_):
-            logger = agent_server.responder.logger
+        def fake_respond(responder, user_input, history=None, **_):
+            logger = responder.logger
             logger.log_llm_call(
                 "responder", "openai/gpt-4o-mini",
                 AttrDict(message=AttrDict(content="done", tool_calls=[]),
@@ -735,7 +734,7 @@ class AdminServerTests(unittest.TestCase):
         headers = {**(self.cookie(email) if email else self.bearer()),
                    "Content-Type": "application/json", "X-Requested-With": "shop-ui"}
 
-        with mock.patch.object(agent_server.responder, "respond", side_effect=fake_respond), \
+        with mock.patch.object(agent_server.Responder, "respond", new=fake_respond), \
                 mock.patch.object(agent_server, "compact_history", side_effect=lambda h, **kw: h):
             return self.request("POST", "/chat", body, headers)
 

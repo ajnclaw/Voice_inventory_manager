@@ -14,6 +14,7 @@ import re
 import uuid
 
 from .config import PROJECT_ROOT
+from .pdf_lock import PDF_LOCK
 
 IMAGE_DIR = PROJECT_ROOT / "product_images"
 IMAGE_DIR.mkdir(parents=True, exist_ok=True)
@@ -47,6 +48,11 @@ def extract_row_images(pdf_bytes):
     paper over that was tried and explicitly rejected as too easy to
     mix up two different items with similar-looking names).
     """
+    with PDF_LOCK:
+        return _extract_row_images(pdf_bytes)
+
+
+def _extract_row_images(pdf_bytes):
     import pymupdf as fitz
 
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")

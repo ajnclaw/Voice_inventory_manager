@@ -2,18 +2,33 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#12224f">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Shop Inventory Assistant</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@500;600;700&display=swap">
 <style>
   :root {
-    --bg: #0f1115;
-    --panel: #1a1d24;
-    --bubble-user: #2d6cdf;
-    --bubble-assistant: #262a33;
-    --text: #e8eaed;
-    --text-dim: #9aa0a6;
-    --accent: #2d6cdf;
-    --error: #e05252;
+    --dark: #12224f;
+    --accent: #ff8a1f;
+    --on-accent: #1a1206;
+    --bg: #eceff6;
+    --panel: #ffffff;
+    --pale: #eceff6;
+    --tint: #d5dcf0;
+    --line: #d5dae7;
+    --field: #7b839b;
+    --text: #141b33;
+    --text-dim: #545d78;
+    --error: #b3261e;
+    --ok: #17693a;
+    --ok-bg: #dff1e5;
+    --warn: #9a2c00;
+    --warn-bg: #ffe3d1;
+    --r: 10px;
+    --head: "Barlow Condensed", "Arial Narrow", sans-serif;
   }
 
   * { box-sizing: border-box; }
@@ -23,1224 +38,390 @@
     height: 100%;
     background: var(--bg);
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-family: "Barlow", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 16px;
+    line-height: 1.35;
   }
+
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  svg { display: block; flex: none; }
+  .ic { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; width: 24px; height: 24px; }
+  [tabindex="-1"]:focus { outline: none; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  header :focus-visible, #dock :focus-visible { outline-color: #ffffff; }
+  .hidden { display: none !important; }
 
   #app {
     display: flex;
     flex-direction: column;
     height: 100vh;
+    height: 100dvh;
+    max-width: 720px;
+    margin: 0 auto;
+    background: var(--bg);
   }
 
+  /* ---- Header and tabs ------------------------------------------------ */
   header {
-    padding: 14px 16px;
-    background: var(--panel);
-    border-bottom: 1px solid #2a2e37;
+    flex: none;
+    background: var(--dark);
+    color: #ffffff;
+    padding: calc(12px + env(safe-area-inset-top)) 16px 14px;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
+    gap: 8px;
   }
+
+  .title-row { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 
   header h1 {
-    font-size: 16px;
     margin: 0;
-    font-weight: 600;
-  }
-
-  header button {
-    background: none;
-    border: 1px solid #3a3f4b;
-    color: var(--text-dim);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-
-  header .header-actions {
-    display: flex;
-    gap: 8px;
-  }
-
-  #mute-btn.muted {
-    color: var(--error);
-    border-color: var(--error);
-  }
-
-  #mic-btn {
-    border: none;
-    border-radius: 50%;
-    width: 44px;
-    height: 44px;
-    flex-shrink: 0;
-    background: #2a2e37;
-    color: var(--text);
-    font-size: 18px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  #mic-btn.listening {
-    background: var(--error);
-    animation: pulse 1.2s infinite;
-  }
-
-  @keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(224, 82, 82, 0.5); }
-    70% { box-shadow: 0 0 0 10px rgba(224, 82, 82, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(224, 82, 82, 0); }
-  }
-
-  #attach-btn {
-    border: none;
-    border-radius: 50%;
-    width: 44px;
-    height: 44px;
-    flex-shrink: 0;
-    background: #2a2e37;
-    color: var(--text);
-    font-size: 18px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  /* Buy/Sale hint chooser -- shown right after tapping attach */
-  #hint-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    z-index: 11;
-  }
-
-  #hint-card {
-    width: 100%;
-    max-width: 480px;
-    background: var(--panel);
-    border-radius: 16px 16px 0 0;
-    padding: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  #hint-card h2 {
-    margin: 0 0 4px;
-    font-size: 16px;
-  }
-
-  .hint-option {
-    width: 100%;
-    padding: 14px;
-    border-radius: 10px;
-    border: none;
-    background: #2a2e37;
-    color: var(--text);
-    font-size: 15px;
-    text-align: left;
-  }
-
-  .hint-option.secondary {
-    color: var(--text-dim);
-    text-align: center;
-  }
-
-  /* Bulk-import preview overlay */
-  #import-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    z-index: 10;
-  }
-
-  #import-card {
-    width: 100%;
-    max-width: 480px;
-    max-height: 80vh;
-    background: var(--panel);
-    border-radius: 16px 16px 0 0;
-    padding: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  #import-card h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-
-  #import-summary {
-    color: var(--text-dim);
-    font-size: 14px;
-    margin: 0;
-  }
-
-  /* Import review table -- same visual language as the full inventory
-     view (see #inventory-table), scoped to fit inside the bottom-sheet
-     card. Confirmed complaint: this used to be a column of plain text
-     lines, hard to scan for 90 items at once. */
-  #import-table-wrap {
-    overflow-y: auto;
     flex: 1;
-  }
-
-  #import-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-  }
-
-  #import-table th {
-    text-align: left;
-    color: var(--text-dim);
-    font-weight: 600;
-    font-size: 11px;
-    text-transform: uppercase;
-    padding: 6px 8px;
-    border-bottom: 1px solid #2a2e37;
-    position: sticky;
-    top: 0;
-    background: var(--panel);
-  }
-
-  #import-table td {
-    padding: 8px;
-    border-bottom: 1px solid #2a2e37;
-    vertical-align: top;
-  }
-
-  #import-table td.num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
-  #import-table .import-item-note {
-    color: var(--text-dim);
-    font-size: 11px;
-    margin-top: 2px;
-  }
-
-  #import-table tr.result-success { background: rgba(76, 175, 80, 0.08); }
-  #import-table tr.result-failed { background: rgba(224, 82, 82, 0.1); }
-
-  #import-table .result-note {
-    font-size: 11px;
-    margin-top: 2px;
-  }
-
-  #import-table tr.result-success .result-note { color: #4caf50; }
-  #import-table tr.result-failed .result-note { color: var(--error); }
-
-  #import-table tr.conflict td {
-    background: rgba(224, 168, 34, 0.08);
-  }
-
-  .conflict-label {
-    color: #e0a822;
-    font-size: 12px;
-    margin-bottom: 6px;
-  }
-
-  .conflict-row-body input {
-    width: 100%;
-    margin-top: 6px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid #3a3f4b;
-    background: #1f232b;
-    color: var(--text);
-    font-size: 14px;
-  }
-
-  .conflict-image {
-    display: block;
-    max-width: 160px;
-    max-height: 120px;
-    border-radius: 8px;
-    margin-bottom: 8px;
-    object-fit: contain;
-    background: #1f232b;
-  }
-
-  /* Side-by-side layout for a grouped same-name conflict -- every
-     item sharing the name sits in its own column so the owner can
-     actually compare them instead of hunting for the other one
-     elsewhere in the list. */
-  .conflict-group-items {
-    display: flex;
-    gap: 10px;
-    overflow-x: auto;
-  }
-
-  .conflict-group-item {
-    flex: 1;
-    min-width: 150px;
-    background: #1f232b;
-    border-radius: 8px;
-    padding: 8px 10px;
-  }
-
-  .conflict-group-item-meta {
-    font-size: 12px;
-    color: var(--text-dim);
-  }
-
-  .conflict-group-item-meta .field {
-    padding: 1px 0;
-  }
-
-  /* An imported row whose name exactly matches an item already in the
-     catalog -- see _flag_existing_matches. Styled distinctly from a
-     same-batch name_conflict (blue, not amber) since it's a different
-     question: "is this the same product?" vs "tell these two apart". */
-  #import-table tr.existing-match td {
-    background: rgba(45, 108, 223, 0.1);
-  }
-
-  .existing-match-label {
-    color: var(--accent);
-    font-size: 12px;
-    margin-bottom: 8px;
-  }
-
-  .existing-match-compare {
-    display: flex;
-    gap: 10px;
-    margin-bottom: 10px;
-  }
-
-  .existing-match-col {
-    flex: 1;
-    background: #1f232b;
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-size: 12px;
-  }
-
-  .existing-match-col-title {
-    color: var(--text-dim);
-    font-size: 11px;
-    text-transform: uppercase;
-    margin-bottom: 6px;
-  }
-
-  .existing-match-col img {
-    display: block;
-    width: 100%;
-    max-height: 90px;
-    object-fit: contain;
-    border-radius: 6px;
-    margin-bottom: 6px;
-    background: #15181e;
-  }
-
-  .existing-match-col div.field {
-    padding: 1px 0;
-  }
-
-  .existing-match-actions {
-    display: flex;
-    gap: 8px;
-  }
-
-  .existing-match-actions button {
-    flex: 1;
-    padding: 10px;
-    border-radius: 8px;
-    border: none;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .existing-match-restock-btn { background: var(--accent); color: white; }
-  .existing-match-new-btn { background: #2a2e37; color: var(--text); }
-
-  .existing-match-name-input {
-    width: 100%;
-    margin-top: 8px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    border: 1px solid #3a3f4b;
-    background: #1f232b;
-    color: var(--text);
-    font-size: 14px;
-  }
-
-  .existing-match-resolved {
-    font-size: 13px;
-    color: #4caf50;
-  }
-
-  #import-actions {
-    display: flex;
-    gap: 8px;
-  }
-
-  #import-actions button {
-    flex: 1;
-    padding: 12px;
-    border-radius: 10px;
-    border: none;
-    font-size: 15px;
-    font-weight: 600;
-  }
-
-  #import-confirm-btn { background: var(--accent); color: white; }
-  #import-cancel-btn { background: #2a2e37; color: var(--text); }
-
-  /* Inventory table view -- a real table + totals, not a chat reply */
-  #inventory-overlay {
-    position: fixed;
-    inset: 0;
-    background: var(--bg);
-    display: flex;
-    flex-direction: column;
-    z-index: 12;
-  }
-
-  #inventory-header {
-    padding: 14px 16px;
-    background: var(--panel);
-    border-bottom: 1px solid #2a2e37;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-  }
-
-  #inventory-header h2 {
-    margin: 0;
-    font-size: 16px;
-  }
-
-  #inventory-close-btn {
-    background: none;
-    border: 1px solid #3a3f4b;
-    color: var(--text-dim);
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 12px;
-  }
-
-  #inventory-filter-bar {
-    padding: 10px 16px;
-    background: var(--panel);
-    border-bottom: 1px solid #2a2e37;
-  }
-
-  #inventory-filter-input {
-    width: 100%;
-    padding: 10px 14px;
-    border-radius: 10px;
-    border: 1px solid #3a3f4b;
-    background: #2a2e37;
-    color: var(--text);
-    font-size: 14px;
-  }
-
-  #inventory-table-wrap {
-    flex: 1;
-    overflow: auto;
-    padding: 12px 16px;
-  }
-
-  #inventory-table th.sortable {
-    cursor: pointer;
-    user-select: none;
-  }
-
-  #inventory-table th.sortable:hover {
-    color: var(--text);
-  }
-
-  #inventory-table th .sort-indicator {
-    font-size: 10px;
-  }
-
-  #inventory-table td.editable-cell {
-    cursor: pointer;
-  }
-
-  #inventory-table td.editable-cell:not(.editing):hover {
-    text-decoration: underline;
-    text-decoration-style: dotted;
-    text-underline-offset: 3px;
-  }
-
-  #inventory-table td.editing {
-    white-space: normal;
-  }
-
-  .inline-edit {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 140px;
-  }
-
-  .inline-edit-input {
-    width: 100%;
-    padding: 6px 8px;
-    border-radius: 6px;
-    border: 1px solid #3a3f4b;
-    background: #1f232b;
-    color: var(--text);
-    font-size: 13px;
-  }
-
-  .inline-edit-buttons {
-    display: flex;
-    gap: 6px;
-  }
-
-  .inline-edit-buttons button {
-    flex: 1;
-    padding: 6px;
-    border-radius: 6px;
-    border: none;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .inline-edit-save { background: var(--accent); color: white; }
-  .inline-edit-cancel { background: #2a2e37; color: var(--text); }
-
-  .inline-edit-error {
-    color: var(--error);
-    font-size: 11px;
-  }
-
-  #inventory-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 14px;
-  }
-
-  #inventory-table th {
-    text-align: left;
-    color: var(--text-dim);
-    font-weight: 600;
-    font-size: 12px;
-    text-transform: uppercase;
-    padding: 8px 10px;
-    border-bottom: 1px solid #2a2e37;
-    position: sticky;
-    top: 0;
-    background: var(--bg);
-  }
-
-  #inventory-table td {
-    padding: 10px;
-    border-bottom: 1px solid #1f232b;
-  }
-
-  #inventory-table tr.low-stock td.item-name-cell {
-    color: var(--error);
-  }
-
-  #inventory-table td.num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-
-  #inventory-table th.num {
-    text-align: right;
-  }
-
-  .inventory-row-image {
-    display: block;
-    width: 40px;
-    height: 40px;
-    object-fit: contain;
-    border-radius: 6px;
-    background: #1f232b;
-  }
-
-  #inventory-table .image-cell-inner {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-
-  .photo-btn {
-    background: #1f232b;
-    color: #cfd3dc;
-    border: 1px solid #2a2e37;
-    border-radius: 6px;
-    padding: 6px 8px;
-    font-size: 12px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .photo-btn:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
-
-  .photo-menu {
-    position: fixed;
-    z-index: 1000;
-    display: flex;
-    flex-direction: column;
-    min-width: 190px;
-    background: #1f232b;
-    border: 1px solid #2a2e37;
-    border-radius: 8px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-    overflow: hidden;
-  }
-
-  .photo-menu button {
-    background: none;
-    border: 0;
-    color: #e6e8ee;
-    font-size: 15px;
-    text-align: left;
-    padding: 14px 16px;
-    cursor: pointer;
-  }
-
-  .photo-menu button + button {
-    border-top: 1px solid #2a2e37;
-  }
-
-  .photo-menu button:active {
-    background: #2a2e37;
-  }
-
-  #inventory-summary-bar {
-    padding: 14px 16px;
-    background: var(--panel);
-    border-top: 1px solid #2a2e37;
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
-    font-size: 13px;
-  }
-
-  #inventory-summary-bar .stat-value {
-    font-size: 18px;
+    min-width: 0;
+    font-family: var(--head);
     font-weight: 700;
-    display: block;
+    font-size: 30px;
+    line-height: 1.1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  #inventory-summary-bar .stat-label {
-    color: var(--text-dim);
-  }
-
-  #messages {
-    flex: 1;
-    overflow-y: auto;
-    padding: 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .msg {
-    max-width: 82%;
-    padding: 10px 14px;
-    border-radius: 14px;
-    line-height: 1.4;
-    font-size: 15px;
-    white-space: pre-wrap;
-  }
-
-  .msg.user {
-    align-self: flex-end;
-    background: var(--bubble-user);
-    color: white;
-    border-bottom-right-radius: 4px;
-  }
-
-  .msg.assistant {
-    align-self: flex-start;
-    background: var(--bubble-assistant);
-    border-bottom-left-radius: 4px;
-  }
-
-  .msg.error {
-    align-self: flex-start;
+  .icon-btn {
+    border: 0;
     background: transparent;
-    color: var(--error);
-    font-size: 13px;
-  }
-
-  .msg.pending {
-    opacity: 0.5;
-  }
-
-  .msg-time {
-    display: block;
-    font-size: 11px;
-    color: rgba(255, 255, 255, 0.55);
-    margin-top: 4px;
-    text-align: right;
-  }
-
-  .msg.assistant .msg-time, .msg.error .msg-time {
-    color: var(--text-dim);
-  }
-
-  .msg-feedback {
-    display: flex;
-    gap: 6px;
-    margin-top: 6px;
-  }
-
-  .msg-feedback button {
-    background: none;
-    border: 1px solid #3a3f4b;
-    border-radius: 6px;
-    color: var(--text-dim);
-    font-size: 13px;
-    padding: 2px 8px;
-    opacity: 0.7;
-  }
-
-  .msg-feedback button.chosen {
-    opacity: 1;
-    border-color: var(--accent);
-    color: var(--text);
-  }
-
-  .msg-image {
-    display: block;
-    max-width: 100%;
-    max-height: 260px;
-    border-radius: 10px;
-    margin-bottom: 4px;
-    object-fit: contain;
-  }
-
-  /* A chat reply carrying a multi-item result (see renderChatItemsTable)
-     needs more room than a normal text bubble -- same table layout as
-     the full inventory view, just compact enough to sit inside a
-     chat message. */
-  .msg.has-table {
-    max-width: 100%;
-  }
-
-  .chat-items-table-wrap {
-    overflow-x: auto;
-    margin-top: 8px;
-    border-radius: 10px;
-    background: #1f232b;
-  }
-
-  .chat-items-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-  }
-
-  .chat-items-table th {
-    text-align: left;
-    color: var(--text-dim);
-    font-weight: 600;
-    font-size: 11px;
-    text-transform: uppercase;
-    padding: 7px 8px;
-    border-bottom: 1px solid #2a2e37;
-    white-space: nowrap;
-  }
-
-  .chat-items-table td {
-    padding: 7px 8px;
-    border-bottom: 1px solid #2a2e37;
-  }
-
-  .chat-items-table tr:last-child td {
-    border-bottom: none;
-  }
-
-  .chat-items-table .image-cell-inner {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-
-  .chat-items-table td.editable-cell {
-    cursor: pointer;
-    text-decoration: underline;
-    text-decoration-style: dotted;
-    text-underline-offset: 3px;
-    text-decoration-color: #4a4f5c;
-  }
-
-  .chat-items-table td.editing {
-    white-space: normal;
-    text-decoration: none;
-  }
-
-  .chat-items-table .inline-edit {
-    min-width: 120px;
-  }
-
-  /* On a phone the long category text pushes Stock/Cost/Sale off-screen,
-     and those are the cells that get tapped. The item name stays. */
-  @media (max-width: 520px) {
-    .chat-items-table th:first-child,
-    .chat-items-table td:first-child {
-      display: none;
-    }
-  }
-
-  .chat-items-hint {
-    margin-top: 4px;
-    font-size: 11px;
-    color: var(--text-dim);
-  }
-
-  .chat-items-table td.num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-
-  /* Proposed-new-item card -- add_item never writes anything until
-     the owner explicitly accepts it here (see responder.py's
-     interception of the add_item tool call). */
-  .pending-item-card {
-    margin-top: 8px;
-    background: #1f232b;
-    border-radius: 10px;
-    padding: 10px 12px;
-    font-size: 13px;
-  }
-
-  .pending-item-title {
-    color: var(--accent);
-    font-size: 11px;
-    text-transform: uppercase;
-    font-weight: 600;
-    margin-bottom: 6px;
-  }
-
-  .pending-item-fields .field {
-    padding: 1px 0;
-  }
-
-  .pending-item-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 10px;
-  }
-
-  .pending-item-actions button {
-    flex: 1;
-    padding: 9px;
+    width: 44px;
+    height: 44px;
     border-radius: 8px;
-    border: none;
-    font-size: 13px;
-    font-weight: 600;
+    display: grid;
+    place-items: center;
+    flex: none;
   }
 
-  .pending-item-accept-btn { background: var(--accent); color: white; }
-  .pending-item-reject-btn { background: #2a2e37; color: var(--text); }
+  #menu-btn { margin-right: -10px; }
 
-  .pending-item-status {
-    font-size: 12px;
-    margin-top: 6px;
+  .tabs { display: none; gap: 4px; background: rgba(255, 255, 255, 0.12); border-radius: var(--r); padding: 4px; }
+  #app.ready .tabs { display: flex; }
+  .tabs button { flex: 1; height: 44px; border: 0; border-radius: 8px; background: transparent; color: #ffffff; font-weight: 700; font-size: 17px; }
+  .tabs button[aria-current="page"] { background: #ffffff; color: var(--dark); }
+
+  .view { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 16px 48px; }
+
+  /* ---- Ask: welcome and conversation ---------------------------------- */
+  #messages { display: flex; flex-direction: column; gap: 14px; }
+  #messages:has(.msg) #welcome { display: none; }
+  #welcome { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 20px; }
+  #welcome h2 { margin: 0 0 14px; font-family: var(--head); font-size: 42px; line-height: 1; }
+
+  #today { border: 0; text-align: left; background: var(--panel); border-radius: var(--r); padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  #today > span + span { border-left: 1px solid var(--line); padding-left: 16px; }
+  #today small { display: block; font-size: 15px; color: var(--text-dim); }
+  #today b { font-family: var(--head); font-size: 32px; line-height: 1.1; }
+
+  .starters { display: flex; flex-direction: column; gap: 8px; }
+  .starters button { border: 0; background: var(--panel); border-radius: var(--r); min-height: 56px; padding: 8px 16px; text-align: left; font-size: 18px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .starters button:active, .result-row:active, .stock-main:active { background: var(--tint); }
+  .starters .ic { width: 20px; height: 20px; }
+
+  .msg { max-width: 100%; border-radius: var(--r); padding: 12px 16px; font-size: 17px; overflow-wrap: anywhere; }
+  .msg-body { white-space: pre-wrap; }
+  .msg-body > * { white-space: normal; }
+  .msg.user { align-self: flex-end; max-width: 84%; background: var(--tint); font-weight: 600; border-bottom-right-radius: 2px; }
+  .msg.assistant { align-self: flex-start; max-width: 94%; background: var(--panel); }
+  .msg.has-table, .msg:has(.pending-item-card) { align-self: stretch; max-width: 100%; }
+  .msg.error { align-self: stretch; background: var(--warn-bg); color: var(--warn); font-weight: 600; font-size: 16px; }
+  .msg.pending .msg-body { animation: waiting 1.2s ease-in-out infinite; }
+  @keyframes waiting { 50% { opacity: 0.35; } }
+  .msg-time { display: block; font-size: 13px; color: var(--text-dim); font-weight: 500; margin-top: 4px; }
+  .msg.user .msg-time { text-align: right; }
+  .msg.queued { opacity: 0.75; }
+  .msg.queued .msg-time::after { content: " · waiting to send"; }
+
+  .msg-feedback { display: flex; gap: 4px; margin: 4px 0 -6px -10px; }
+  .msg-feedback button { border: 0; background: transparent; border-radius: 8px; min-width: 44px; height: 44px; font-size: 17px; filter: grayscale(1); opacity: 0.7; }
+  .msg-feedback button.chosen { background: var(--tint); filter: none; opacity: 1; }
+  .msg-image { display: block; max-width: 100%; max-height: 260px; border-radius: 8px; margin-bottom: 4px; object-fit: contain; }
+  .msg-file-chip { background: var(--panel); border-radius: 8px; padding: 8px 10px; margin-bottom: 4px; }
+
+  .chat-items-table-wrap { overflow-x: auto; margin: 10px -16px 0; border-top: 1px solid var(--line); }
+  .chat-items-table { width: 100%; border-collapse: collapse; font-size: 16px; }
+  .chat-items-table th { text-align: left; color: var(--text-dim); font-weight: 600; font-size: 14px; padding: 8px 6px; white-space: nowrap; }
+  .chat-items-table td { padding: 8px 6px; border-top: 1px solid var(--line); }
+  .chat-items-table td:nth-child(2) { font-weight: 600; }
+  .chat-items-table th:last-child, .chat-items-table td:last-child { padding-right: 16px; }
+  .chat-items-table th:first-child, .chat-items-table td:first-child { padding-left: 16px; }
+  .chat-items-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chat-items-table td.editable-cell { cursor: pointer; text-decoration: underline dotted var(--field); text-underline-offset: 4px; }
+  .chat-items-table td.editing { white-space: normal; text-decoration: none; }
+  .chat-items-table .image-cell-inner { display: flex; align-items: center; gap: 6px; }
+  .chat-items-table .inventory-row-image { order: -1; width: 40px; height: 40px; object-fit: contain; border-radius: 6px; background: var(--pale); }
+  .chat-items-hint { margin-top: 8px; font-size: 14px; color: var(--text-dim); }
+  @media (max-width: 520px) {
+    .chat-items-table th:first-child, .chat-items-table td:first-child { display: none; }
+    .chat-items-table th:nth-child(2), .chat-items-table td:nth-child(2) { padding-left: 16px; }
+    .chat-items-table .image-cell-inner { flex-direction: column; align-items: flex-start; }
   }
 
-  .pending-item-status-success { color: #4caf50; }
+  .photo-btn { border: 0; background: var(--pale); border-radius: 8px; width: 44px; height: 44px; display: grid; place-items: center; flex: none; }
+  .photo-btn:disabled { opacity: 0.6; }
+  .photo-menu { position: fixed; z-index: 1000; display: flex; flex-direction: column; min-width: 210px; background: var(--panel); border-radius: var(--r); box-shadow: 0 8px 28px rgba(12, 20, 48, 0.3); overflow: hidden; }
+  .photo-menu button { background: none; border: 0; font-size: 17px; font-weight: 600; text-align: left; padding: 15px 16px; }
+  .photo-menu button + button { border-top: 1px solid var(--line); }
+
+  .pending-item-card { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .pending-item-title { font-family: var(--head); font-weight: 700; font-size: 24px; }
+  .pending-item-fields strong { font-size: 18px; }
+  .pending-item-actions { display: flex; gap: 8px; margin-top: 12px; flex-direction: row-reverse; }
+  .pending-item-actions button { flex: 1; height: 52px; border-radius: var(--r); border: 0; font-size: 17px; font-weight: 700; }
+  .pending-item-accept-btn { background: var(--accent); color: var(--on-accent); }
+  .pending-item-reject-btn { background: var(--pale); }
+  .confirm-line { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .confirm-line strong { font-size: 18px; }
+  .confirm-line .meta { color: var(--text-dim); margin-top: 2px; }
+  .confirm-line.no-price .meta:not(.stock) { background: var(--warn-bg); color: var(--warn); font-weight: 600; border-radius: 8px; padding: 8px 10px; }
+  .confirm-line.no-price input { border: 2px solid var(--warn); }
+  .confirm-line label { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; font-weight: 600; }
+  .confirm-line input { width: 120px; height: 48px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--field); background: var(--panel); font-size: 17px; text-align: right; }
+  .pending-item-status { margin-top: 8px; font-weight: 600; }
+  .pending-item-status-success { color: var(--ok); }
   .pending-item-status-error { color: var(--error); }
 
-  .msg-file-chip {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: rgba(0, 0, 0, 0.15);
-    border-radius: 10px;
-    padding: 8px 10px;
-    margin-bottom: 4px;
-    font-size: 13px;
+  /* ---- Dock: mic, type, scan ------------------------------------------ */
+  #dock { flex: none; position: relative; background: var(--dark); color: #ffffff; min-height: 96px; padding: 0 20px calc(10px + env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: space-between; }
+  .dock-side { border: 0; background: transparent; color: #ffffff; width: 96px; height: 68px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; font-size: 15px; font-weight: 600; border-radius: 8px; }
+  #mic-btn { flex: none; width: 102px; height: 102px; margin-top: -38px; border: 5px solid var(--dark); border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
+  #mic-btn .ic { width: 42px; height: 42px; }
+  #composer { display: none; flex: 1; min-width: 0; gap: 8px; align-items: center; padding-top: 10px; }
+  #dock.typing { min-height: 0; padding: 0 12px calc(10px + env(safe-area-inset-bottom)); }
+  #dock.typing #composer { display: flex; }
+  #dock.typing > .dock-side, #dock.typing > #mic-btn { display: none; }
+  #composer input { flex: 1; min-width: 0; height: 52px; border: 0; border-radius: var(--r); padding: 0 14px; background: #ffffff; color: var(--text); font-size: 17px; }
+  #send-btn { width: 52px; height: 52px; flex: none; border: 0; border-radius: var(--r); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
+  /* No speech recognition in this browser: typing is the only way in, so
+     the "back to mic" button becomes the scan button. */
+  #dock #type-attach { display: none; }
+  #dock.no-speech #type-back { display: none; }
+  #dock.no-speech #type-attach { display: grid; }
+
+  /* ---- Stock ----------------------------------------------------------- */
+  .stock-tools { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+  .search { display: flex; align-items: center; gap: 10px; background: var(--panel); border-radius: var(--r); height: 52px; padding: 0 14px; }
+  .search:focus-within { box-shadow: inset 0 0 0 2px var(--dark); }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 17px; }
+  .chip-row { display: flex; gap: 8px; }
+  .chip-btn { flex: none; border: 0; background: var(--panel); border-radius: 8px; height: 44px; padding: 0 14px; font-weight: 700; white-space: nowrap; }
+  .chip-btn[aria-pressed="true"] { background: var(--dark); color: #ffffff; }
+  #inventory-sort { flex: 1; min-width: 0; border: 0; background-color: transparent; height: 44px; font-weight: 600; text-align: right; }
+  #inventory-summary { font-size: 15px; color: var(--text-dim); }
+  #inventory-summary b { color: var(--text); }
+  #inventory-list { display: flex; flex-direction: column; gap: 8px; }
+  .empty { color: var(--text-dim); font-size: 17px; margin: 16px 0; }
+
+  .stock-card { background: var(--panel); border-radius: var(--r); overflow: hidden; }
+  .stock-row { display: flex; align-items: stretch; }
+  .stock-row .photo-btn { width: 56px; height: 56px; margin: 8px 0 8px 10px; overflow: hidden; color: var(--text-dim); }
+  .thumb-img { width: 56px; height: 56px; object-fit: contain; background: var(--pale); }
+  .photo-btn:has(img) .ic { display: none; }
+  .stock-main { flex: 1; min-width: 0; border: 0; background: transparent; padding: 8px 14px 8px 12px; display: flex; align-items: center; gap: 12px; text-align: left; }
+  .stock-text { flex: 1; min-width: 0; }
+  .stock-name { display: block; font-weight: 700; font-size: 17px; overflow-wrap: anywhere; }
+  .stock-meta { display: block; color: var(--text-dim); font-size: 15px; }
+  .stock-qty { font-weight: 700; font-size: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .low-stock .stock-qty { background: var(--warn-bg); color: var(--warn); border-radius: 999px; padding: 5px 12px; font-size: 15px; }
+  .stock-fields { border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px; }
+  .stock-field { background: var(--pale); border-radius: 8px; padding: 8px 10px; min-height: 64px; cursor: pointer; }
+  .stock-field:has(.editing) { grid-column: 1 / -1; order: -1; cursor: default; }
+  .stock-field small { display: block; color: var(--text-dim); font-size: 14px; }
+  .stock-field .editable-cell { font-weight: 700; font-size: 18px; min-height: 28px; }
+
+  .inline-edit { display: flex; flex-direction: column; gap: 8px; min-width: 150px; margin-top: 6px; white-space: normal; font-weight: 500; }
+  .inline-edit-input { width: 100%; height: 48px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--field); background: var(--panel); font-size: 17px; }
+  .inline-edit-buttons { display: flex; gap: 8px; flex-direction: row-reverse; }
+  .inline-edit-buttons button { flex: 1; min-width: 44px; height: 48px; border-radius: 8px; border: 0; font-size: 18px; font-weight: 700; }
+  .inline-edit-save { background: var(--accent); color: var(--on-accent); }
+  .inline-edit-cancel { background: var(--tint); }
+  .inline-edit-error { color: var(--error); font-size: 15px; font-weight: 600; }
+
+  /* ---- Bottom sheets --------------------------------------------------- */
+  .sheet-overlay, #hint-overlay, #import-overlay { position: fixed; inset: 0; background: rgba(10, 16, 38, 0.6); display: flex; align-items: flex-end; justify-content: center; z-index: 12; }
+  .sheet-card, #hint-card, #import-card { width: 100%; max-width: 560px; background: var(--bg); border-radius: 18px 18px 0 0; display: flex; flex-direction: column; overflow: hidden; }
+  .sheet-card { max-height: 94vh; max-height: 94dvh; }
+  #sale-overlay .sheet-card { height: 94vh; height: 94dvh; }
+  .sheet-card h2, #hint-card h2, #import-card h2 { margin: 0; font-family: var(--head); font-size: 30px; line-height: 1.1; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 10px 10px 16px; background: var(--dark); color: #ffffff; }
+  .sheet-x { border: 0; background: transparent; color: inherit; width: 44px; height: 44px; font-size: 20px; border-radius: 8px; flex: none; }
+  .sheet-body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px; }
+  .sheet-body > * { flex-shrink: 0; }
+  .sheet-foot { padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); display: flex; gap: 8px; flex-wrap: wrap; }
+  .sheet-foot:empty { display: none; }
+  .sheet-foot .btn { flex: 1 1 auto; }
+  @media (min-width: 700px) {
+    .sheet-overlay { align-items: center; }
+    .sheet-card { border-radius: 18px; max-height: 88vh; }
   }
 
-  #composer {
-    display: flex;
-    gap: 8px;
-    padding: 12px;
-    background: var(--panel);
-    border-top: 1px solid #2a2e37;
-  }
-
-  #composer input {
-    flex: 1;
-    border: none;
-    border-radius: 20px;
-    padding: 12px 16px;
-    background: #2a2e37;
-    color: var(--text);
-    font-size: 15px;
-  }
-
-  #composer input:focus {
-    outline: 2px solid var(--accent);
-  }
-
-  #composer button {
-    border: none;
-    border-radius: 20px;
-    padding: 0 18px;
-    background: var(--accent);
-    color: white;
-    font-size: 15px;
-    font-weight: 600;
-  }
-
-  #composer button:disabled {
-    opacity: 0.5;
-  }
-
-  /* One-time token setup screen */
-  #setup {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    padding: 24px;
-    gap: 14px;
-    text-align: center;
-  }
-
-  #setup p {
-    color: var(--text-dim);
-    font-size: 14px;
-    max-width: 320px;
-    margin: 0;
-  }
-
-  #setup input {
-    width: 100%;
-    max-width: 320px;
-    padding: 12px 14px;
-    border-radius: 10px;
-    border: 1px solid #3a3f4b;
-    background: #2a2e37;
-    color: var(--text);
-    font-size: 15px;
-  }
-
-  #setup button {
-    width: 100%;
-    max-width: 320px;
-    padding: 12px;
-    border-radius: 10px;
-    border: none;
-    background: var(--accent);
-    color: white;
-    font-size: 15px;
-    font-weight: 600;
-  }
-
-  #setup-error {
-    color: var(--error);
-    font-size: 13px;
-    min-height: 16px;
-  }
-
-  #google-section, #token-section {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    width: 100%;
-  }
-
-  #setup .link-btn {
-    background: none;
-    color: var(--text-dim);
-    font-size: 13px;
-    font-weight: 400;
-    text-decoration: underline;
-    padding: 4px;
-  }
-
-  .hidden { display: none !important; }
-
-  /* ---- Guided sale, business panel and registration gate ------------ */
-  .header-actions { flex-wrap: wrap; justify-content: flex-end; }
-  header h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  #sale-btn { color: #fff; background: var(--accent); border-color: var(--accent); }
-  #text-input { min-width: 0; }
+  #menu-overlay .header-actions { padding: 8px 8px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
+  .header-actions button { border: 0; background: transparent; border-radius: 8px; min-height: 56px; padding: 0 12px; text-align: left; font-size: 18px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; }
+  .header-actions button:active { background: var(--tint); }
+  .header-actions button span { color: var(--text-dim); font-weight: 500; }
+  #clear-btn { color: var(--error); }
   /* Registration / waiting screen: only Sign out makes sense up there. */
   .header-actions.gate-mode > button:not(#signout-btn) { display: none; }
 
-  /* Phone: the business name gets its own line, the buttons sit under it. */
-  @media (max-width: 520px) {
-    header { flex-wrap: wrap; gap: 8px; }
-    header h1 { flex: 1 1 100%; }
-    header .header-actions { width: 100%; justify-content: flex-start; }
-  }
+  #listen-overlay .sheet-card { background: var(--dark); color: #ffffff; padding: 26px 20px calc(24px + env(safe-area-inset-bottom)); gap: 14px; }
+  #listen-overlay h2 { font-size: 44px; display: flex; align-items: center; gap: 14px; }
+  #listen-overlay h2::before { content: ""; width: 18px; height: 18px; border-radius: 50%; background: var(--accent); animation: waiting 1.2s ease-in-out infinite; }
+  #heard { margin: 0; font-size: 22px; min-height: 92px; font-weight: 500; overflow-wrap: anywhere; }
+  #heard.hint { color: #c5cde6; font-size: 18px; }
+  #listen-overlay .btn { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+  #listen-overlay .btn.primary { background: var(--accent); color: var(--on-accent); }
+  .btn-pair { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
 
-  .sheet-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-    z-index: 12;
-  }
+  #hint-card { padding: 22px 16px calc(16px + env(safe-area-inset-bottom)); gap: 10px; background: var(--panel); }
+  .source { display: flex; gap: 4px; background: var(--tint); border-radius: var(--r); padding: 4px; margin-bottom: 4px; }
+  .source button { flex: 1; height: 44px; border: 0; border-radius: 8px; background: transparent; font-weight: 700; }
+  .source button[aria-pressed="true"] { background: var(--dark); color: #ffffff; }
+  .hint-option { border: 0; border-radius: var(--r); background: var(--pale); min-height: 56px; padding: 8px 16px; text-align: left; font-size: 17px; font-weight: 600; }
+  .hint-option.secondary { background: transparent; text-align: center; font-weight: 700; }
 
-  .sheet-card {
-    width: 100%;
-    max-width: 560px;
-    max-height: 94vh;
-    background: var(--panel);
-    border-radius: 16px 16px 0 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
+  /* ---- Import review ---------------------------------------------------- */
+  #import-card { height: 92vh; height: 92dvh; padding: 18px 16px calc(14px + env(safe-area-inset-bottom)); gap: 10px; background: var(--panel); max-width: 720px; }
+  #import-summary { color: var(--text-dim); margin: 0; }
+  #import-table-wrap { overflow: auto; flex: 1; margin: 0 -16px; padding: 0 16px; }
+  #import-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  #import-table th { text-align: left; color: var(--text-dim); font-weight: 600; font-size: 14px; padding: 8px 6px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); white-space: nowrap; z-index: 1; }
+  #import-table td { padding: 10px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  #import-table th.num, #import-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #import-table img { max-width: 100%; }
+  .inventory-row-image { display: block; width: 44px; height: 44px; object-fit: contain; border-radius: 6px; background: var(--pale); }
+  #import-table .import-item-note, #import-table .result-note { font-size: 14px; margin-top: 2px; color: var(--text-dim); }
+  #import-table tr.result-success { background: var(--ok-bg); }
+  #import-table tr.result-failed, #import-table tr.conflict td { background: var(--warn-bg); }
+  #import-table tr.result-success .result-note { color: var(--ok); }
+  #import-table tr.result-failed .result-note { color: var(--error); font-weight: 600; }
+  #import-table tr.existing-match td { background: var(--pale); }
+  #import-table .editable-cell { text-decoration: underline dotted var(--field); text-underline-offset: 4px; }
+  #import-table td.editing { text-decoration: none; }
+  .conflict-label { color: var(--warn); font-weight: 600; margin-bottom: 6px; }
+  .existing-match-label { font-weight: 600; margin-bottom: 8px; }
+  .conflict-row-body input, .existing-match-name-input { width: 100%; height: 48px; margin-top: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--field); background: var(--panel); font-size: 16px; }
+  .conflict-image { display: block; max-width: 160px; max-height: 120px; border-radius: 8px; margin-bottom: 8px; object-fit: contain; background: var(--pale); }
+  .conflict-group-items, .existing-match-compare { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 8px; }
+  .conflict-group-item, .existing-match-col { flex: 1; min-width: 140px; background: var(--panel); border-radius: 8px; padding: 10px; }
+  .conflict-group-item-meta { color: var(--text-dim); }
+  .existing-match-col-title { color: var(--text-dim); font-weight: 600; margin-bottom: 4px; }
+  .existing-match-col img { display: block; width: 100%; max-height: 90px; object-fit: contain; margin-bottom: 6px; }
+  .existing-match-actions { display: flex; gap: 8px; }
+  .existing-match-actions button { flex: 1; min-height: 48px; border-radius: 8px; border: 0; font-weight: 700; }
+  .existing-match-restock-btn { background: var(--accent); color: var(--on-accent); }
+  .existing-match-new-btn { background: var(--tint); }
+  .existing-match-resolved { color: var(--ok); font-weight: 600; }
+  #import-actions { display: flex; gap: 8px; }
+  #import-actions button { flex: 1; height: 56px; border-radius: var(--r); border: 0; font-size: 18px; font-weight: 700; }
+  #import-confirm-btn { background: var(--accent); color: var(--on-accent); }
+  #import-confirm-btn:disabled { opacity: 0.45; }
+  #import-cancel-btn { background: var(--pale); }
 
-  @media (min-width: 700px) {
-    .sheet-overlay { align-items: center; }
-    .sheet-card { border-radius: 16px; max-height: 88vh; }
-  }
+  /* ---- Forms and buttons ------------------------------------------------ */
+  .sheet-card input, .sheet-card select, .sheet-card textarea, #gate input, #setup input { width: 100%; min-height: 50px; padding: 10px 14px; border-radius: var(--r); border: 1px solid var(--field); background: var(--panel); font-size: 17px; }
+  .sheet-card input:focus, .sheet-card select:focus, .sheet-card textarea:focus, #gate input:focus, #setup input:focus { outline: 2px solid var(--dark); outline-offset: -1px; }
+  .sheet-card textarea { min-height: 80px; resize: vertical; }
+  .sheet-card label, #gate label { display: block; font-size: 15px; font-weight: 600; margin-bottom: 4px; }
 
-  .sheet-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 14px 16px 10px;
-    border-bottom: 1px solid #2a2e37;
-  }
-
-  .sheet-head h2 { margin: 0; font-size: 16px; }
-
-  .sheet-x {
-    background: none;
-    border: 1px solid #3a3f4b;
-    color: var(--text-dim);
-    border-radius: 8px;
-    width: 36px;
-    height: 36px;
-    font-size: 16px;
-  }
-
-  .sheet-body {
-    padding: 12px 16px;
-    overflow-y: auto;
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .sheet-foot {
-    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-    border-top: 1px solid #2a2e37;
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-
-  .sheet-foot:empty { display: none; }
-
-  .sheet-card input,
-  .sheet-card select,
-  .sheet-card textarea,
-  #gate input {
-    width: 100%;
-    padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid #3a3f4b;
-    background: #1f232b;
-    color: var(--text);
-    font-size: 16px;
-    font-family: inherit;
-  }
-
-  .sheet-card textarea { min-height: 70px; resize: vertical; }
-
-  .sheet-card label,
-  #gate label {
-    display: block;
-    font-size: 12px;
-    color: var(--text-dim);
-    margin-bottom: 4px;
-  }
-
-  .btn {
-    border: none;
-    border-radius: 10px;
-    padding: 12px 16px;
-    font-size: 15px;
-    background: #2a2e37;
-    color: var(--text);
-    cursor: pointer;
-  }
-
-  .btn.primary { background: var(--accent); color: #fff; font-weight: 600; }
-  .btn.danger { background: transparent; border: 1px solid var(--error); color: var(--error); }
-  .btn.small { padding: 6px 10px; font-size: 13px; border-radius: 8px; }
+  .btn { border: 0; border-radius: var(--r); min-height: 54px; padding: 0 18px; font-size: 17px; font-weight: 700; background: var(--tint); }
+  .btn.primary { background: var(--accent); color: var(--on-accent); }
+  .btn.danger { background: transparent; color: var(--error); }
+  .btn.small { min-height: 44px; padding: 0 14px; font-size: 16px; border-radius: 8px; }
   .btn:disabled { opacity: 0.45; cursor: default; }
-  .sheet-foot .btn { flex: 1 1 auto; }
 
-  .sale-ready {
-    background: rgba(76, 175, 80, 0.12);
-    border: 1px solid rgba(76, 175, 80, 0.4);
-    border-radius: 10px;
-    padding: 10px 12px;
-    font-size: 14px;
-  }
+  .sale-ready { background: var(--tint); border-radius: var(--r); padding: 12px 14px; }
+  .sale-note { color: var(--text-dim); }
+  #sale-body .sale-note:not(.plain) { background: var(--warn-bg); color: var(--warn); border-radius: var(--r); padding: 12px 14px; }
+  .sale-error { color: var(--error); font-weight: 600; }
+  .sale-error:empty { display: none; }
+  .sale-section-title { font-family: var(--head); font-weight: 700; font-size: 22px; margin: 0; }
+  .result-list { display: flex; flex-direction: column; gap: 8px; }
+  .result-list:empty { display: none; }
 
-  .sale-note {
-    background: rgba(224, 168, 34, 0.12);
-    border: 1px solid rgba(224, 168, 34, 0.45);
-    border-radius: 10px;
-    padding: 10px 12px;
-    font-size: 13px;
-  }
+  .result-row { display: flex; align-items: center; gap: 10px; text-align: left; width: 100%; min-height: 60px; background: var(--panel); border: 2px solid transparent; border-radius: var(--r); padding: 8px 12px; }
+  .result-row > span > div:first-child { font-weight: 600; font-size: 17px; }
+  .result-row.picked { border-color: var(--dark); }
+  .result-row .meta, .list-row .meta { color: var(--text-dim); font-size: 15px; overflow-wrap: anywhere; }
+  .result-row .price { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .result-row .tick { width: 26px; height: 26px; border: 2px solid var(--field); border-radius: 6px; display: grid; place-items: center; font-weight: 700; flex: none; line-height: 1; }
+  .result-row.picked .tick { background: var(--dark); border-color: var(--dark); color: #ffffff; }
 
-  .sale-error { color: var(--error); font-size: 13px; }
+  .pick-card { background: var(--panel); border-radius: var(--r); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .pick-card .name { font-weight: 700; font-size: 18px; }
+  .pick-card .stock { color: var(--text-dim); font-size: 15px; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
-  .sale-section-title {
-    font-size: 11px;
-    text-transform: uppercase;
-    font-weight: 600;
-    color: var(--text-dim);
-    margin: 2px 0 6px;
-  }
-
-  .result-list { display: flex; flex-direction: column; gap: 6px; }
-
-  .result-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    text-align: left;
-    width: 100%;
-    background: #1f232b;
-    border: 1px solid #2a2e37;
-    border-radius: 10px;
-    padding: 10px 12px;
-    color: var(--text);
-    font-size: 14px;
-    cursor: pointer;
-  }
-
-  .result-row.picked { border-color: var(--accent); background: rgba(45, 108, 223, 0.16); }
-  .result-row .meta { color: var(--text-dim); font-size: 12px; margin-top: 2px; }
-  .result-row .price { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; }
-  .result-row .tick { width: 20px; color: var(--accent); font-weight: 700; flex-shrink: 0; }
-
-  .pick-card {
-    background: #1f232b;
-    border-radius: 10px;
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .pick-card .name { font-weight: 600; font-size: 14px; }
-  .pick-card .stock { color: var(--text-dim); font-size: 12px; }
-  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .field-row.three { grid-template-columns: 1fr 1fr 1.1fr; }
-  .field-row .wide { grid-column: 1 / -1; }
-
-  .cart-line {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 2px 10px;
-    padding: 8px 0;
-    border-bottom: 1px solid #2a2e37;
-    font-size: 14px;
-  }
-
-  .cart-line .sub { color: var(--text-dim); font-size: 12px; }
-  .cart-line .amt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
-  .cart-line .rm { grid-column: 2; justify-self: end; }
-
-  .totals-box {
-    background: #1f232b;
-    border-radius: 10px;
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 14px;
-  }
-
+  .cart-line { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 10px 14px 4px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 17px; font-weight: 600; }
+  .sale-section-title + .cart-line { border-radius: var(--r) var(--r) 0 0; margin-top: 8px; }
+  .cart-line .sub { color: var(--text-dim); font-size: 15px; font-weight: 500; }
+  .cart-line .amt { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .cart-line .rm { grid-column: 2; justify-self: end; margin-right: -14px; }
+  .sheet-body > .cart-line + .cart-line, .sheet-body > .cart-line + .totals-box { margin-top: -14px; }
+  .sheet-body > .sale-ready + .cart-line { border-radius: var(--r) var(--r) 0 0; }
+  .sheet-body > .list-row { margin-bottom: 0; }
+  .sheet-body > .cart-line { padding-bottom: 10px; }
+  .totals-box { background: var(--panel); border-radius: 0 0 var(--r) var(--r); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
   .totals-box .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-  .totals-box .row.total { font-size: 17px; font-weight: 700; border-top: 1px solid #2a2e37; padding-top: 8px; }
-  .totals-box .rate { width: 90px; }
-  .totals-box .rate input { padding: 6px 8px; text-align: right; }
+  .totals-box .row.total { border-top: 1px solid var(--line); padding-top: 8px; font-size: 18px; font-weight: 700; }
+  .totals-box .row.total span:last-child { font-family: var(--head); font-size: 36px; line-height: 1; }
+  .totals-box .rate { width: 96px; }
+  .totals-box .rate input { min-height: 44px; padding: 6px 10px; text-align: right; }
 
-  .biz-tabs { display: flex; gap: 6px; padding: 8px 16px 0; }
-  .biz-tab {
-    flex: 1;
-    background: none;
-    border: 1px solid #3a3f4b;
-    color: var(--text-dim);
-    border-radius: 8px 8px 0 0;
-    padding: 8px 6px;
-    font-size: 13px;
-  }
-  .biz-tab.active { color: var(--text); border-color: var(--accent); background: rgba(45, 108, 223, 0.14); }
+  /* Bill made: the one full-orange moment. */
+  #sale-body.done { background: var(--accent); color: var(--on-accent); justify-content: flex-end; }
+  #sale-body.done .sale-ready { background: transparent; padding: 0; font-size: 18px; font-weight: 500; }
+  #sale-body.done .made { font-family: var(--head); font-weight: 700; font-size: 60px; line-height: 0.95; margin-bottom: 12px; }
+  #sale-body.done .ic { width: 64px; height: 64px; margin-bottom: 16px; }
 
-  .list-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 10px 0;
-    border-bottom: 1px solid #2a2e37;
-    font-size: 14px;
-  }
+  .biz-tabs { display: flex; gap: 8px; padding: 12px 16px 0; }
+  .biz-tab { flex: 1; border: 0; border-radius: 8px; height: 46px; background: var(--panel); font-weight: 700; }
+  .biz-tab.active { background: var(--dark); color: #ffffff; }
 
-  .list-row .meta { color: var(--text-dim); font-size: 12px; overflow-wrap: anywhere; }
+  .list-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--panel); border-radius: var(--r); padding: 12px 14px; margin-bottom: 8px; }
   .list-row .main { min-width: 0; }
-  .list-row .actions { display: flex; gap: 6px; flex-shrink: 0; }
-  .chip { font-size: 11px; background: #2a2e37; color: var(--text-dim); border-radius: 10px; padding: 2px 8px; }
+  .list-row .nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .list-row .main > div:first-child { font-weight: 700; font-size: 17px; overflow-wrap: anywhere; }
+  .list-row .actions { display: flex; gap: 6px; flex: none; }
+  .chip { color: var(--text-dim); font-size: 15px; }
+  #bills-view > .btn { width: 100%; margin-bottom: 14px; }
 
-  /* Registration / waiting-for-approval screen */
-  #gate {
-    flex: 1;
-    overflow-y: auto;
-    padding: 20px 16px;
-    max-width: 520px;
-    width: 100%;
-    margin: 0 auto;
-  }
+  /* ---- Sign-in and registration ------------------------------------------ */
+  #setup { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 24px; gap: 14px; text-align: center; }
+  #setup p { max-width: 340px; margin: 0; font-size: 17px; }
+  #setup input, #setup button { width: 100%; max-width: 340px; }
+  #setup button { min-height: 56px; border-radius: var(--r); border: 0; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; }
+  #setup .link-btn { background: none; color: var(--text-dim); font-size: 16px; font-weight: 600; text-decoration: underline; min-height: 44px; }
+  #setup-error { color: var(--error); font-weight: 600; min-height: 22px; }
+  #google-section, #token-section { display: flex; flex-direction: column; align-items: center; gap: 14px; width: 100%; }
+  #gate { flex: 1; overflow-y: auto; padding: 24px 16px; max-width: 560px; width: 100%; margin: 0 auto; }
+  #gate h2 { margin: 0 0 6px; font-family: var(--head); font-size: 36px; line-height: 1; }
+  #gate p { color: var(--text-dim); font-size: 17px; }
+  #gate .field { margin-bottom: 14px; }
+  #gate .actions { display: flex; margin-top: 12px; }
+  #gate .actions .btn { flex: 1; }
 
-  #gate h2 { margin: 0 0 6px; font-size: 18px; }
-  #gate p { color: var(--text-dim); font-size: 14px; line-height: 1.5; }
-  #gate .field { margin-bottom: 12px; }
-  #gate .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
 </style>
 </head>
 <body>
 
 <div id="app">
   <header>
-    <h1 id="app-title">Shop Inventory</h1>
-    <div class="header-actions">
-      <button id="admin-btn" class="hidden" title="Admin dashboard">Admin</button>
-      <button id="sale-btn" title="Make a bill">🧾 Sale</button>
-      <button id="biz-btn" title="Bills, business details and team">🏢</button>
-      <button id="inventory-btn" title="View full inventory table">📊</button>
-      <button id="mute-btn" title="Toggle spoken replies">🔊</button>
-      <button id="clear-btn">Clear chat</button>
-      <button id="signout-btn" class="hidden" title="Sign out of this device">Sign out</button>
+    <div class="title-row">
+      <h1 id="app-title">Shop Inventory</h1>
+      <button id="menu-btn" class="icon-btn hidden" type="button" aria-label="Menu" aria-haspopup="dialog"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0"/></svg></button>
     </div>
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" data-view="ask" aria-current="page">Ask</button>
+      <button type="button" data-view="stock">Stock</button>
+      <button type="button" data-view="bills">Bills</button>
+    </nav>
   </header>
 
   <!-- Shown until signed in: Google sign-in when the server has it
@@ -1261,16 +442,66 @@
     <div id="setup-error"></div>
   </div>
 
-  <!-- Main chat UI, hidden until a token is set -->
+  <!-- The signed-in app: three views over one dock, hidden until signed in.
+       Adding a view: a .view section here, a button in .tabs, and a case
+       in showView() in the script. -->
   <div id="chat" class="hidden" style="display: contents;">
-    <div id="messages"></div>
-    <div id="composer">
-      <button id="attach-btn" title="Import from file/photo">📎</button>
-      <input id="file-input" type="file" accept=".txt,.csv,.pdf,image/*" capture="environment" class="hidden">
-      <button id="mic-btn" title="Voice input">🎤</button>
-      <input id="text-input" type="text" placeholder="Type a message..." autocomplete="off">
-      <button id="send-btn">Send</button>
-    </div>
+
+    <section id="messages" class="view" aria-label="Ask" aria-live="polite">
+      <div id="welcome">
+        <button id="today" type="button" class="hidden" aria-label="Today's bills">
+          <span><small>Billed today</small><b id="today-total"></b></span>
+          <span><small>Bills today</small><b id="today-count"></b></span>
+        </button>
+        <div style="margin-top: auto">
+          <h2>Tell me what happened in the shop</h2>
+          <!-- None of these may change stock on a tap: two only ask, one
+               opens the sale panel, one just starts a sentence to finish. -->
+          <div class="starters">
+            <button type="button" id="start-bill">Make a bill <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+            <button type="button" data-ask="What's running low?">What’s running low? <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+            <button type="button" data-ask="What did I sell today?">What did I sell today? <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+            <button type="button" id="start-sold">Record a sale: “Sold 3 of…” <svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Fetched fresh from GET /inventory, no LLM involved, so it's always
+         exact and always fast. -->
+    <section id="stock-view" class="view hidden" aria-label="Stock">
+      <div class="stock-tools">
+        <label class="search"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5"/></svg><input id="inventory-filter-input" type="search" placeholder="Search stock" aria-label="Search stock by name or category" autocomplete="off"></label>
+        <div class="chip-row">
+          <button class="chip-btn" id="stock-all" type="button" aria-pressed="true">All</button>
+          <button class="chip-btn" id="stock-low" type="button" aria-pressed="false">Running low</button>
+          <select id="inventory-sort" aria-label="Sort by">
+            <option value="category:asc">By category</option>
+            <option value="name:asc">A to Z</option>
+            <option value="current_quantity:asc">Least stock first</option>
+            <option value="current_quantity:desc">Most stock first</option>
+            <option value="sale_price:desc">Highest price</option>
+          </select>
+        </div>
+        <div id="inventory-summary"></div>
+      </div>
+      <div id="inventory-list"></div>
+    </section>
+
+    <section id="bills-view" class="view hidden" aria-label="Bills"></section>
+
+    <footer id="dock">
+      <button id="type-btn" class="dock-side" type="button"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg>Type</button>
+      <button id="mic-btn" type="button" aria-label="Speak"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v4"/></svg></button>
+      <button id="attach-btn" class="dock-side" type="button"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>Scan bill</button>
+      <div id="composer">
+        <button id="type-back" class="icon-btn" type="button" aria-label="Back to the mic"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v4"/></svg></button>
+        <button id="type-attach" class="icon-btn" type="button" aria-label="Scan bill"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg></button>
+        <input id="text-input" type="text" placeholder="Ask, or say what you sold" aria-label="Message" autocomplete="off" enterkeyhint="send">
+        <button id="send-btn" type="button" aria-label="Send"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </div>
+      <input id="file-input" type="file" accept=".txt,.csv,.pdf,image/*" class="hidden">
+    </footer>
   </div>
 
   <!-- Registration form / "waiting for approval" / "no business" screen,
@@ -1291,7 +522,7 @@
     </div>
   </div>
 
-  <!-- Business: bills, details, team -->
+  <!-- Business details and team (admins). Bills have their own tab. -->
   <div id="biz-overlay" class="sheet-overlay hidden">
     <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="biz-title">
       <div class="sheet-head">
@@ -1303,19 +534,46 @@
     </div>
   </div>
 
-  <!-- Shown right after tapping attach, before the file picker opens.
+  <div id="menu-overlay" class="sheet-overlay hidden">
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-label="Menu">
+      <div class="header-actions">
+        <button id="biz-btn" type="button">Business details and team</button>
+        <button id="mute-btn" type="button">Read replies aloud <span></span></button>
+        <button id="admin-btn" class="hidden" type="button">Admin dashboard</button>
+        <button id="clear-btn" type="button">Clear chat</button>
+        <button id="signout-btn" class="hidden" type="button">Sign out</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="listen-overlay" class="sheet-overlay hidden">
+    <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="listen-title">
+      <h2 id="listen-title">Listening</h2>
+      <p id="heard" aria-live="polite"></p>
+      <div class="btn-pair">
+        <button id="listen-cancel" class="btn" type="button">Cancel</button>
+        <button id="listen-done" class="btn primary" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shown right after tapping Scan bill, before the file picker opens.
        Telling the extractor upfront whether this is a purchase or a
        sale removes the hardest part of its job -- a buy bill and a
        sale bill can look structurally identical, so this is strictly
        better information than anything it could infer from the file
        itself. -->
   <div id="hint-overlay" class="hidden">
-    <div id="hint-card">
-      <h2>What kind of bill is this?</h2>
-      <button id="hint-buy-btn" class="hint-option">📥 Purchase bill (stock coming in)</button>
-      <button id="hint-sale-btn" class="hint-option">📤 Sale bill (stock going out)</button>
-      <button id="hint-catalog-btn" class="hint-option">📋 Supplier price list / catalog</button>
-      <button id="hint-auto-btn" class="hint-option">✨ Not sure -- let it figure it out</button>
+    <div id="hint-card" role="dialog" aria-modal="true" aria-labelledby="hint-title">
+      <h2 id="hint-title">What are you adding?</h2>
+      <div class="source">
+        <button type="button" id="source-camera" aria-pressed="true">Take photo</button>
+        <button type="button" id="source-file" aria-pressed="false">Choose file</button>
+      </div>
+      <button id="hint-buy-btn" class="hint-option">Purchase bill: stock coming in</button>
+      <button id="hint-sale-btn" class="hint-option">Sale bill: stock going out</button>
+      <button id="hint-catalog-btn" class="hint-option">Supplier price list</button>
+      <button id="hint-auto-btn" class="hint-option">Not sure</button>
       <button id="hint-cancel-btn" class="hint-option secondary">Cancel</button>
     </div>
   </div>
@@ -1345,51 +603,6 @@
       <div id="import-actions">
         <button id="import-cancel-btn">Cancel</button>
         <button id="import-confirm-btn">Confirm &amp; Save</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Inventory table view -- fetched fresh from GET /inventory, no
-       LLM involved, so it's always exact and always fast. -->
-  <div id="inventory-overlay" class="hidden">
-    <div id="inventory-header">
-      <button id="inventory-close-btn">&larr; Back</button>
-      <h2>Full Inventory</h2>
-    </div>
-    <div id="inventory-filter-bar">
-      <input id="inventory-filter-input" type="text" placeholder="Filter by category or item name...">
-    </div>
-    <div id="inventory-table-wrap">
-      <table id="inventory-table">
-        <thead>
-          <tr>
-            <th class="sortable" data-sort-key="category">Category <span class="sort-indicator"></span></th>
-            <th class="sortable" data-sort-key="name">Item <span class="sort-indicator"></span></th>
-            <th>Image</th>
-            <th class="num sortable" data-sort-key="current_quantity">Stock <span class="sort-indicator"></span></th>
-            <th class="num sortable" data-sort-key="cost_price">Cost <span class="sort-indicator"></span></th>
-            <th class="num sortable" data-sort-key="sale_price">Sale <span class="sort-indicator"></span></th>
-          </tr>
-        </thead>
-        <tbody id="inventory-table-body"></tbody>
-      </table>
-    </div>
-    <div id="inventory-summary-bar">
-      <div>
-        <span id="stat-total-items" class="stat-value">--</span>
-        <span class="stat-label">Items</span>
-      </div>
-      <div>
-        <span id="stat-total-units" class="stat-value">--</span>
-        <span class="stat-label">Total units</span>
-      </div>
-      <div>
-        <span id="stat-low-stock" class="stat-value">--</span>
-        <span class="stat-label">Low stock</span>
-      </div>
-      <div>
-        <span id="stat-total-value" class="stat-value">--</span>
-        <span class="stat-label">Est. value</span>
       </div>
     </div>
   </div>
@@ -1431,10 +644,13 @@
   const hintCatalogBtn = document.getElementById("hint-catalog-btn");
   const hintAutoBtn = document.getElementById("hint-auto-btn");
   const hintCancelBtn = document.getElementById("hint-cancel-btn");
-  const inventoryBtn = document.getElementById("inventory-btn");
-  const inventoryOverlay = document.getElementById("inventory-overlay");
-  const inventoryCloseBtn = document.getElementById("inventory-close-btn");
-  const inventoryTableBody = document.getElementById("inventory-table-body");
+  const inventoryList = document.getElementById("inventory-list");
+  const appEl = document.getElementById("app");
+  const dockEl = document.getElementById("dock");
+  const menuBtn = document.getElementById("menu-btn");
+  const menuOverlay = document.getElementById("menu-overlay");
+  const CAMERA_ICON = '<svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"/></svg>';
+  const CHECK_ICON = '<svg class="ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12l6 6L20 6"/></svg>';
 
   function getToken() {
     return localStorage.getItem(TOKEN_KEY) || "";
@@ -1464,6 +680,10 @@
     chatEl.classList.add("hidden");
     document.getElementById("gate").classList.add("hidden");
     signoutBtn.classList.add("hidden");
+    menuBtn.classList.add("hidden");
+    menuOverlay.classList.add("hidden");
+    appEl.classList.remove("ready");
+    waiting.length = 0;
     setupError.textContent = message || "";
     initSignIn();
   }
@@ -1472,8 +692,142 @@
     setupEl.classList.add("hidden");
     chatEl.classList.remove("hidden");
     signoutBtn.classList.remove("hidden");
-    textInput.focus();
+    menuBtn.classList.remove("hidden");
+    appEl.classList.add("ready");
+    showView("ask");
     showAdminLinkIfAdmin();
+  }
+
+  // ---- The three views (Ask, Stock, Bills) and the menu ----------------
+
+  const VIEWS = {
+    ask: messagesEl,
+    stock: document.getElementById("stock-view"),
+    bills: document.getElementById("bills-view"),
+  };
+
+  function showView(name) {
+    Object.keys(VIEWS).forEach(function (key) {
+      VIEWS[key].classList.toggle("hidden", key !== name);
+    });
+
+    document.querySelectorAll(".tabs button").forEach(function (button) {
+      if (button.dataset.view === name) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
+
+    if (name === "stock") openInventoryView();
+    if (name === "bills") renderBillsView();
+    if (name === "ask") {
+      if (messagesEl.querySelector(".msg")) messagesEl.scrollTop = messagesEl.scrollHeight;
+      refreshToday();
+    }
+  }
+
+  document.querySelectorAll(".tabs button").forEach(function (button) {
+    button.addEventListener("click", function () { showView(button.dataset.view); });
+  });
+
+  menuBtn.addEventListener("click", function () { menuOverlay.classList.remove("hidden"); });
+  // Any tap in the menu (a choice, or outside it) also closes it.
+  menuOverlay.addEventListener("click", function () { menuOverlay.classList.add("hidden"); });
+
+  // ---- Windows over the page: while one is open the page behind it can't be
+  // reached with the keyboard, and Esc closes it the way its own button does.
+
+  const OVERLAYS = ["biz", "menu", "sale", "hint", "import", "listen"].map(function (name) {
+    return document.getElementById(name + "-overlay");
+  });
+  // No Esc for the import review: it would throw away minutes of reading.
+  const CLOSE_BUTTONS = { "sale-overlay": "sale-close", "biz-overlay": "biz-close", "hint-overlay": "hint-cancel-btn", "listen-overlay": "listen-cancel" };
+  let focusBefore = null;
+  let shownOverlay = null;
+
+  // Noted as focus moves: by the time a window is seen to be open, it may
+  // already have taken the focus itself.
+  document.addEventListener("focusin", function (e) {
+    if (!OVERLAYS.some(function (o) { return o.contains(e.target); })) focusBefore = e.target;
+  });
+
+  function topOverlay() {
+    return OVERLAYS.filter(function (o) { return !o.classList.contains("hidden"); }).pop() || null;
+  }
+
+  OVERLAYS.forEach(function (overlay) { overlay.firstElementChild.tabIndex = -1; });
+
+  const overlayWatcher = new MutationObserver(function () {
+    const top = topOverlay();
+    if (top === shownOverlay) return;
+
+    shownOverlay = top;
+
+    Array.from(appEl.children).forEach(function (child) {
+      if (OVERLAYS.indexOf(child) < 0) child.inert = !!top;
+    });
+
+    if (top) {
+      if (!top.contains(document.activeElement)) top.firstElementChild.focus();
+    } else if (focusBefore && focusBefore.isConnected && focusBefore !== textInput) {
+      // Not the text box: that would pop the phone's keyboard up unasked.
+      focusBefore.focus();
+    }
+  });
+  OVERLAYS.forEach(function (overlay) {
+    overlayWatcher.observe(overlay, { attributes: true, attributeFilter: ["class"] });
+  });
+
+  document.addEventListener("keydown", function (e) {
+    const top = e.key === "Escape" && topOverlay();
+    if (!top) return;
+    e.preventDefault();
+    if (top === menuOverlay) menuOverlay.classList.add("hidden");
+    else if (CLOSE_BUTTONS[top.id]) document.getElementById(CLOSE_BUTTONS[top.id]).click();
+  });
+
+  // Typing replaces the mic in the dock until the person goes back to it.
+  function setTyping(on) {
+    dockEl.classList.toggle("typing", on || !SpeechRecognitionApi);
+    if (on) textInput.focus();
+  }
+
+  document.getElementById("type-btn").addEventListener("click", function () { setTyping(true); });
+  document.getElementById("type-back").addEventListener("click", function () { setTyping(false); });
+  document.getElementById("type-attach").addEventListener("click", function () { attachBtn.click(); });
+
+  document.querySelectorAll("[data-ask]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      textInput.value = button.dataset.ask;
+      sendMessage();
+    });
+  });
+  document.getElementById("start-bill").addEventListener("click", function () { openSale(""); });
+  document.getElementById("start-sold").addEventListener("click", function () {
+    textInput.value = "Sold ";
+    setTyping(true);
+  });
+  document.getElementById("today").addEventListener("click", function () { showView("bills"); });
+
+  // Today's bills on the welcome screen. Bills only: sales recorded by just
+  // saying so are in the ledger but have no bill, hence "Billed today".
+  async function refreshToday() {
+    const box = document.getElementById("today");
+
+    try {
+      const data = await apiJson("/bills", "GET");
+      const day = new Date().toDateString();
+      const bills = data.bills.filter(function (b) { return new Date(b.created_at).toDateString() === day; });
+      // The list is capped; if today fills it, the sum would be too low.
+      if (bills.length && bills.length === data.bills.length && bills.length >= 50) {
+        box.classList.add("hidden");
+        return;
+      }
+      const sum = bills.reduce(function (total, b) { return total + b.total; }, 0);
+      document.getElementById("today-total").textContent = formatMoney(sum);
+      document.getElementById("today-count").textContent = bills.length;
+      box.classList.remove("hidden");
+    } catch (err) {
+      box.classList.add("hidden"); // a nicety; never worth an error message
+    }
   }
 
   // The server only says "admin": true to a signed-in admin, so the
@@ -1668,7 +1022,7 @@
     const table = document.createElement("table");
     table.className = "chat-items-table";
     table.innerHTML =
-      "<thead><tr><th>Category</th><th>Item</th><th>Image</th>" +
+      "<thead><tr><th>Category</th><th>Item</th><th>Photo</th>" +
       "<th class=\"num\">Stock</th><th class=\"num\">Cost</th>" +
       "<th class=\"num\">Sale</th></tr></thead>";
 
@@ -1705,14 +1059,14 @@
 
       const photoBtn = document.createElement("button");
       photoBtn.className = "photo-btn";
-      photoBtn.textContent = "📷";
+      photoBtn.innerHTML = CAMERA_ICON;
       photoBtn.title = "Add or change this product's photo (camera or gallery)";
       photoBtn.setAttribute("aria-label", photoBtn.title);
       photoBtn.addEventListener("click", function () {
         showPhotoMenu(item, photoBtn, function (imagePath) {
           item.image_url = "/product_images/" + imagePath.split("/").pop();
           photoBtn.disabled = false;
-          photoBtn.textContent = "📷";
+          photoBtn.innerHTML = CAMERA_ICON;
           photoBtn.title = "Add or change this product's photo (camera or gallery)";
           showPicture();
         });
@@ -1782,7 +1136,7 @@
 
     const hint = document.createElement("div");
     hint.className = "chat-items-hint";
-    hint.textContent = "Tap Stock, Cost or Sale to change it, or 📷 to add a photo.";
+    hint.textContent = "Tap a number to change it, or the camera to add a photo.";
     body.appendChild(hint);
   }
 
@@ -1805,7 +1159,7 @@
     } else {
       const chip = document.createElement("div");
       chip.className = "msg-file-chip";
-      chip.textContent = "📄 " + file.name;
+      chip.textContent = file.name;
       body.appendChild(chip);
     }
 
@@ -1930,7 +1284,7 @@
       }).catch(function () {});
 
       actions.classList.add("hidden");
-      statusEl.textContent = "Rejected -- not added.";
+      statusEl.textContent = "Rejected. Not added.";
     });
 
     actions.appendChild(acceptBtn);
@@ -1939,6 +1293,140 @@
     card.appendChild(statusEl);
 
     body.appendChild(card);
+  }
+
+  // ---- Confirm card: nothing the chat proposes (sale, restock, price
+  // change...) touches the inventory until Confirm is pressed here, or the
+  // person answers yes to it. The server holds what was proposed; this only
+  // sends its id back, plus any price typed over on the card.
+
+  let openConfirm = null;  // the card a plain "yes" / "no" answers
+
+  // Whole-message matches only: "haan 5 aur" is a new request, not a yes.
+  const YES = /^(yes|yeah|yep|ok|okay|confirm|sure|haa?n?|ha+n? ji|ji|ji haa?n?|yes confirm|confirm karo|confirm kar do|kar do|theek hai|thik hai|sahi hai|हाँ|हां|हा|जी|जी हाँ|जी हां|ठीक है|कर दो)$/i;
+  const NO = /^(no|nope|cancel|nahi+n?|na|mat karo|cancel karo|cancel kar do|rehne do|नहीं|नही|मत करो|रहने दो)$/i;
+
+  function answerToConfirm(text) {
+    const plain = text.replace(/[.,!?।]+/g, " ").replace(/\s+/g, " ").trim();
+    return YES.test(plain) ? "yes" : NO.test(plain) ? "no" : null;
+  }
+
+  function renderConfirmCard(el, pending) {
+    const body = el.querySelector(".msg-body");
+    const prices = {};
+    const inputs = [];
+    let finished = false;
+
+    const lines = pending.actions.map(function (action, index) {
+      const line = mk("div", { class: "confirm-line" },
+        mk("strong", { text: action.label + ": " + (action.quantity != null ? formatQuantity(action.quantity) + " × " : "") + action.item }));
+
+      if (action.detail) line.appendChild(mk("div", { class: "meta", text: action.detail }));
+
+      if (action.quantity != null) {
+        const total = mk("div", { class: "meta" });
+        const showTotal = function (price) {
+          const missing = action.tool === "record_sale" && (price === "" || price == null);
+          line.classList.toggle("no-price", missing);
+          total.textContent = missing
+            ? "No price set. Type one, or this sale won't count in your revenue."
+            : "Total " + rupees(Math.round(price * action.quantity * 100));
+        };
+
+        if (action.tool === "record_sale") {
+          const input = mk("input", { type: "number", inputmode: "decimal", min: "0", step: "any", value: action.unit_price == null ? "" : String(action.unit_price), "aria-label": "Price each for " + action.item });
+          input.addEventListener("input", function () { prices[index] = input.value; showTotal(input.value === "" ? action.unit_price : input.value); });
+          inputs.push(input);
+          line.appendChild(mk("label", null, action.price_source === "saved" ? "₹ each (saved price)" : "₹ each", input));
+          showTotal(action.unit_price);
+          line.appendChild(total);
+        } else if (action.unit_price != null) {
+          showTotal(action.unit_price);
+          line.appendChild(total);
+        }
+      }
+
+      if (action.stock_after != null) {
+        line.appendChild(mk("div", { class: "meta stock", text: "Stock: " + formatQuantity(action.stock_before) + " → " + formatQuantity(action.stock_after) }));
+      }
+
+      return line;
+    });
+
+    const status = mk("div", { class: "pending-item-status", role: "status" });
+    const confirmBtn = mk("button", { class: "pending-item-accept-btn", type: "button", text: "Confirm" });
+    const cancelBtn = mk("button", { class: "pending-item-reject-btn", type: "button", text: "Cancel" });
+    const buttons = mk("div", { class: "pending-item-actions" }, confirmBtn, cancelBtn);
+
+    function setBusy(busy) {
+      [confirmBtn, cancelBtn].concat(inputs).forEach(function (n) { n.disabled = busy; });
+    }
+
+    function finish(text, ok) {
+      finished = true;
+      if (openConfirm === handle) openConfirm = null;
+      setBusy(true);
+      buttons.classList.add("hidden");
+      status.textContent = text;
+      status.className = "pending-item-status " + (ok ? "pending-item-status-success" : "pending-item-status-error");
+    }
+
+    async function answer(path, onDone) {
+      if (finished || confirmBtn.disabled) return;
+      setBusy(true);
+      status.textContent = "";
+
+      try {
+        onDone(await apiJson(path, "POST", { id: pending.id, prices: path === "/actions/confirm" ? pickPrices() : undefined }));
+      } catch (err) {
+        if (err.message === "unauthorized") return;
+        // 409: this card can never be confirmed. Anything else (no network,
+        // say) can be retried; the server won't do it twice.
+        if (err.status === 409) finish(err.message, false);
+        else {
+          setBusy(false);
+          openConfirm = handle;
+          status.textContent = "Couldn't reach the server, try again: " + err.message;
+          status.className = "pending-item-status pending-item-status-error";
+        }
+      }
+    }
+
+    function pickPrices() {
+      const out = {};
+      Object.keys(prices).forEach(function (k) { if (prices[k] !== "") out[k] = prices[k]; });
+      return out;
+    }
+
+    const handle = {
+      el: el,
+      confirm: function () {
+        return answer("/actions/confirm", function (data) {
+          const bad = data.results.filter(function (r) { return !r.ok; });
+          const text = bad.length
+            ? bad.map(function (r) { return r.label + " " + r.item + " NOT saved: " + r.error; }).join(" ") +
+              (bad.length < data.results.length ? " The rest was saved." : "")
+            : "✓ Saved.";
+          finish(text, !bad.length);
+          speak(bad.length ? text : "Ho gaya, save kar diya.");
+          if (data.items && data.items.length) renderChatItemsTable(el, data.items);
+        });
+      },
+      cancel: function () {
+        return answer("/actions/cancel", function () {
+          finish("Cancelled. Nothing was changed.", false);
+          speak("Theek hai, cancel kar diya.");
+        });
+      },
+    };
+
+    confirmBtn.addEventListener("click", handle.confirm);
+    cancelBtn.addEventListener("click", handle.cancel);
+
+    body.appendChild(mk("div", { class: "pending-item-card" },
+      mk("div", { class: "pending-item-title", text: "Please confirm" }), lines, buttons, status));
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    openConfirm = handle;
   }
 
   // ---- Text-to-speech: reads assistant replies aloud automatically.
@@ -1951,8 +1439,8 @@
 
   function setMuted(muted) {
     localStorage.setItem(MUTE_KEY, muted ? "1" : "0");
-    muteBtn.textContent = muted ? "🔇" : "🔊";
-    muteBtn.classList.toggle("muted", muted);
+    muteBtn.querySelector("span").textContent = muted ? "Off" : "On";
+    if (muted && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }
 
   function speak(text) {
@@ -1977,49 +1465,89 @@
 
   setMuted(isMuted());
 
-  // ---- Speech-to-text: tap the mic, speak, it fills the input and
-  // sends automatically once recognition finishes. Chrome on Android
-  // (the default browser) supports this via webkitSpeechRecognition;
-  // other browsers may not -- the mic button just hides itself if the
-  // API isn't available, same page works fine with typing either way.
+  // ---- Speech-to-text: tap the mic, speak, and it sends by itself when
+  // recognition finishes. The words show in the listening sheet as they are
+  // heard, so a misheard one can be cancelled before it is sent. Where the
+  // browser has no speech API the dock stays in typing mode instead.
 
   const SpeechRecognitionApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const listenOverlay = document.getElementById("listen-overlay");
+  const heardEl = document.getElementById("heard");
   let recognizer = null;
   let listening = false;
 
+  function setHeard(text) {
+    heardEl.textContent = text || "Say it like you would to a person: “sold 3 oil filters”.";
+    heardEl.classList.toggle("hint", !text);
+  }
+
   if (!SpeechRecognitionApi) {
-    micBtn.style.display = "none";
+    dockEl.classList.add("no-speech");
+    setTyping(false);
   } else {
+    let heard = "";
+    let cancelled = false;
+
     recognizer = new SpeechRecognitionApi();
     recognizer.lang = "en-IN";
-    recognizer.interimResults = false;
+    recognizer.interimResults = true;
     recognizer.continuous = false;
 
     recognizer.onresult = function (event) {
-      const transcript = event.results[0][0].transcript;
-      textInput.value = transcript;
+      heard = Array.from(event.results).map(function (r) { return r[0].transcript; }).join(" ").trim();
+      setHeard(heard);
+    };
+
+    recognizer.onerror = function (event) {
+      if (event.error === "aborted" || event.error === "no-speech") return;
+      cancelled = true;
+      showView("ask");
+      addMessage("error", event.error === "not-allowed" || event.error === "service-not-allowed"
+        ? "The microphone is blocked. Allow it for this site in your browser settings, or tap Type."
+        : "Voice input didn't work (" + event.error + "). Try again, or tap Type.");
+    };
+
+    // Fires once at the end of every attempt, whatever happened: the one
+    // place that sends, so a transcript can't be sent twice.
+    recognizer.onend = function () {
+      listening = false;
+      listenOverlay.classList.add("hidden");
+      if (cancelled) return;
+
+      if (!heard) {
+        showView("ask");
+        addMessage("error", "Didn't catch that. Tap the mic and try again, or tap Type.");
+        return;
+      }
+
+      textInput.value = heard;
       nextMessageIsVoice = true;
       sendMessage();
     };
 
-    recognizer.onerror = function (event) {
-      addMessage("error", "Voice input error: " + event.error);
-    };
-
-    recognizer.onend = function () {
-      listening = false;
-      micBtn.classList.remove("listening");
-    };
-
     micBtn.addEventListener("click", function () {
-      if (listening) {
-        recognizer.stop();
-        return;
+      if (listening) return;
+
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel(); // don't transcribe our own voice
+      heard = "";
+      cancelled = false;
+      setHeard("");
+
+      try {
+        recognizer.start();
+      } catch (e) {
+        return; // the previous attempt is still winding down
       }
 
       listening = true;
-      micBtn.classList.add("listening");
-      recognizer.start();
+      listenOverlay.classList.remove("hidden");
+    });
+
+    document.getElementById("listen-done").addEventListener("click", function () { recognizer.stop(); });
+    document.getElementById("listen-cancel").addEventListener("click", function () {
+      cancelled = true;
+      recognizer.abort();
+      listenOverlay.classList.add("hidden");
     });
   }
 
@@ -2073,18 +1601,56 @@
     el.appendChild(row);
   }
 
+  // Messages said while an earlier one is still being answered. They show in
+  // the chat at once and go out one by one, in order.
+  const waiting = [];
+  let sending = false;
+
   async function sendMessage() {
     const text = textInput.value.trim();
-
-    if (!text) return;
-
     const inputMode = nextMessageIsVoice ? "voice" : "text";
     nextMessageIsVoice = false;
 
-    textInput.value = "";
-    sendBtn.disabled = true;
+    if (!text) return;
 
-    addMessage("user", text);
+    showView("ask");
+    textInput.value = "";
+
+    const bubble = addMessage("user", text);
+
+    if (sending) {
+      bubble.classList.add("queued");
+      waiting.push({ text: text, inputMode: inputMode, bubble: bubble });
+      return;
+    }
+
+    // Right after a confirm card, "yes" / "no" (typed or spoken) answers it.
+    // Any other message leaves the card to its buttons. Only checked here, not
+    // for a message that had to wait: that one may have been said before the
+    // card was on screen, so it can't be an answer to it.
+    const card = openConfirm && openConfirm.el.isConnected ? openConfirm : null;
+    const reply = card && answerToConfirm(text);
+    openConfirm = null;
+    sending = true;
+
+    try {
+      if (reply) await (reply === "yes" ? card.confirm() : card.cancel());
+      else await askAssistant(text, inputMode);
+
+      while (waiting.length) {
+        const next = waiting.shift();
+        next.bubble.classList.remove("queued");
+        openConfirm = null;
+        await askAssistant(next.text, next.inputMode);
+      }
+    } finally {
+      sending = false;
+      if (dockEl.classList.contains("typing") && SpeechRecognitionApi) textInput.focus();
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+  }
+
+  async function askAssistant(text, inputMode) {
     const pending = addMessage("assistant pending", "...");
 
     try {
@@ -2093,6 +1659,10 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, input_mode: inputMode }),
       });
+
+      // The chat was cleared meanwhile: there is nowhere to show the answer,
+      // and a confirm card nobody can see must not be answerable.
+      if (!pending.isConnected) return;
 
       setMessageBody(pending, data.reply || "(no reply)");
       pending.className = "msg assistant";
@@ -2110,6 +1680,10 @@
         renderPendingNewItemCard(pending, data.pending_new_item);
       }
 
+      if (data.pending_actions) {
+        renderConfirmCard(pending, data.pending_actions);
+      }
+
       if (data.ui_action && data.ui_action.type === "open_sale") {
         openSale(data.ui_action.query || "");
       }
@@ -2120,15 +1694,19 @@
         addMessage("error", "Couldn't reach the server: " + err.message);
       }
     } finally {
-      sendBtn.disabled = false;
-      textInput.focus();
+      messagesEl.scrollTop = messagesEl.scrollHeight;
     }
   }
 
   async function clearConversation() {
+    if (!confirm("Clear this chat? Your stock and bills are not affected.")) return;
+
     try {
       await callApi("/history", { method: "DELETE" });
-      messagesEl.innerHTML = "";
+      messagesEl.querySelectorAll(".msg").forEach(function (el) { el.remove(); });
+      showView("ask");
+      openConfirm = null;
+      waiting.length = 0;
     } catch (err) {
       if (err.message !== "unauthorized") {
         addMessage("error", "Couldn't clear history: " + err.message);
@@ -2172,9 +1750,9 @@
   // and extracts candidate items WITHOUT writing anything yet -- this
   // shows the preview and only applies it once the owner confirms, so
   // a bad OCR/handwriting read can't silently corrupt real stock
-  // counts. capture="environment" on the file input (see the HTML) is
-  // what lets a phone offer "take photo" directly, not just "choose
-  // existing file".
+  // counts. The sheet asks "take photo" or "choose file" and sets
+  // capture on the file input to match: with it a phone goes straight to
+  // the camera, without it a PDF or an existing picture can be picked.
 
   const ACTION_LABELS = {
     restock: "+ Restock",
@@ -2710,10 +2288,26 @@
   function chooseHintAndPickFile(hint) {
     pendingHint = hint;
     closeHintChooser();
+    showView("ask");
+    fileInput.value = "";
+    if (sourceCamera.getAttribute("aria-pressed") === "true") fileInput.setAttribute("capture", "environment");
+    else fileInput.removeAttribute("capture");
     fileInput.click();
   }
 
+  const sourceCamera = document.getElementById("source-camera");
+  const sourceFile = document.getElementById("source-file");
+
+  function pickSource(camera) {
+    sourceCamera.setAttribute("aria-pressed", String(camera));
+    sourceFile.setAttribute("aria-pressed", String(!camera));
+  }
+
+  sourceCamera.addEventListener("click", function () { pickSource(true); });
+  sourceFile.addEventListener("click", function () { pickSource(false); });
+
   attachBtn.addEventListener("click", openHintChooser);
+  hintOverlay.addEventListener("click", function (e) { if (e.target === hintOverlay) closeHintChooser(); });
   hintCancelBtn.addEventListener("click", closeHintChooser);
   hintBuyBtn.addEventListener("click", function () { chooseHintAndPickFile("buy"); });
   hintSaleBtn.addEventListener("click", function () { chooseHintAndPickFile("sale"); });
@@ -2834,7 +2428,7 @@
     }
   });
 
-  // ---- Inventory table view: GET /inventory bypasses the LLM
+  // ---- Stock view: GET /inventory bypasses the LLM
   // entirely (see agent_server.py / agent/inventory_db.py's
   // inventory_overview()) -- a real table + totals, always exact,
   // always fast, instead of hoping a chat reply formats a long list
@@ -2842,7 +2436,7 @@
 
   function formatMoney(value) {
     if (value == null) return "--";
-    return "Rs " + value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+    return "₹" + value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
   }
 
   function formatQuantity(value) {
@@ -2861,6 +2455,12 @@
   let inventorySummary = {};
   let inventorySort = { key: "category", dir: "asc" };
   let inventoryFilterText = "";
+  let inventoryLowOnly = false;
+  let openItemName = null; // the one card showing its Stock / Cost / Sale fields
+
+  function isLowStock(item) {
+    return item.reorder_threshold != null && item.current_quantity <= item.reorder_threshold;
+  }
 
   // Only one cell can be mid-edit at a time -- opening a new editor
   // calls this to put any previously-open one back to plain text
@@ -2871,7 +2471,7 @@
 
   function filteredSortedInventoryItems() {
     const text = inventoryFilterText.trim().toLowerCase();
-    let items = inventoryItems;
+    let items = inventoryLowOnly ? inventoryItems.filter(isLowStock) : inventoryItems;
 
     // Same "match either direction" idea as the chat's search_items,
     // just applied client-side here since the full list is already
@@ -2904,31 +2504,21 @@
     });
   }
 
-  function updateSortIndicators() {
-    document.querySelectorAll("#inventory-table th[data-sort-key]").forEach(function (th) {
-      const indicator = th.querySelector(".sort-indicator");
-      if (!indicator) return;
-      indicator.textContent =
-        th.dataset.sortKey === inventorySort.key
-          ? (inventorySort.dir === "asc" ? "▲" : "▼")
-          : "";
-    });
+  document.getElementById("inventory-sort").addEventListener("change", function (e) {
+    const parts = e.target.value.split(":");
+    inventorySort = { key: parts[0], dir: parts[1] };
+    renderInventoryTable();
+  });
+
+  function setLowOnly(on) {
+    inventoryLowOnly = on;
+    document.getElementById("stock-low").setAttribute("aria-pressed", String(on));
+    document.getElementById("stock-all").setAttribute("aria-pressed", String(!on));
+    renderInventoryTable();
   }
 
-  document.querySelectorAll("#inventory-table th[data-sort-key]").forEach(function (th) {
-    th.addEventListener("click", function () {
-      const key = th.dataset.sortKey;
-
-      if (inventorySort.key === key) {
-        inventorySort.dir = inventorySort.dir === "asc" ? "desc" : "asc";
-      } else {
-        inventorySort.key = key;
-        inventorySort.dir = "asc";
-      }
-
-      renderInventoryTable();
-    });
-  });
+  document.getElementById("stock-all").addEventListener("click", function () { setLowOnly(false); });
+  document.getElementById("stock-low").addEventListener("click", function () { setLowOnly(true); });
 
   inventoryFilterInput.addEventListener("input", function () {
     inventoryFilterText = inventoryFilterInput.value;
@@ -2936,8 +2526,7 @@
   });
 
   async function openInventoryView() {
-    inventoryTableBody.innerHTML = "<tr><td colspan=\"6\">Loading...</td></tr>";
-    inventoryOverlay.classList.remove("hidden");
+    if (!inventoryItems.length) inventoryList.replaceChildren(mk("p", { class: "empty", text: "Loading stock..." }));
 
     try {
       const data = await callApi("/inventory", { method: "GET" });
@@ -2946,9 +2535,7 @@
       renderInventoryTable();
     } catch (err) {
       if (err.message !== "unauthorized") {
-        inventoryTableBody.innerHTML =
-          "<tr><td colspan=\"6\">Couldn't load inventory: " +
-          err.message + "</td></tr>";
+        inventoryList.replaceChildren(mk("p", { class: "empty", text: "Couldn't load your stock: " + err.message }));
       }
     }
   }
@@ -2957,29 +2544,26 @@
     activeEditCleanup = null; // whatever it pointed at is gone, about to be replaced
 
     const items = filteredSortedInventoryItems();
-
-    inventoryTableBody.innerHTML = "";
+    const scrolled = VIEWS.stock.scrollTop;
 
     if (items.length === 0) {
-      inventoryTableBody.innerHTML =
-        "<tr><td colspan=\"6\">" +
-        (inventoryItems.length === 0
-          ? "No items in the catalog yet."
-          : "No items match that filter.") +
-        "</td></tr>";
+      inventoryList.replaceChildren(mk("p", { class: "empty", text:
+        inventoryItems.length === 0 ? "No items yet. Tap Scan bill to add your stock from a bill or price list."
+        : inventoryLowOnly && !inventoryFilterText.trim() ? "Nothing is running low."
+        : "Nothing matches. Clear the search to see all your stock." }));
     } else {
-      items.forEach(function (item) {
-        inventoryTableBody.appendChild(buildInventoryRow(item));
-      });
+      inventoryList.replaceChildren.apply(inventoryList, items.map(buildInventoryRow));
     }
 
-    document.getElementById("stat-total-items").textContent = inventorySummary.total_items ?? "--";
-    document.getElementById("stat-total-units").textContent =
-      inventorySummary.total_units != null ? formatQuantity(inventorySummary.total_units) : "--";
-    document.getElementById("stat-low-stock").textContent = inventorySummary.low_stock_count ?? "--";
-    document.getElementById("stat-total-value").textContent = formatMoney(inventorySummary.total_value);
+    VIEWS.stock.scrollTop = scrolled;
 
-    updateSortIndicators();
+    const s = inventorySummary;
+    document.getElementById("stock-low").textContent =
+      "Running low" + (s.low_stock_count ? " (" + s.low_stock_count + ")" : "");
+    document.getElementById("inventory-summary").replaceChildren(
+      mk("b", { text: String(s.total_items ?? "--") }), " items, ",
+      mk("b", { text: s.total_units != null ? formatQuantity(s.total_units) : "--" }), " units, worth about ",
+      mk("b", { text: formatMoney(s.total_value) }));
   }
 
   // Two shared hidden file inputs for every row's photo button. A plain
@@ -3021,8 +2605,8 @@
     photoMenu.dataset.item = item.name;
 
     [
-      ["📷 Take photo", cameraInput],
-      ["🖼️ Choose from gallery", galleryInput],
+      ["Take photo", cameraInput],
+      ["Choose from gallery", galleryInput],
     ].forEach(function (choice) {
       const option = document.createElement("button");
       option.type = "button";
@@ -3109,94 +2693,65 @@
         }
       } catch (err) {
         button.disabled = false;
-        button.textContent = "⚠️";
+        button.textContent = "!";
         button.title = "Upload failed (" + (err.message || originalTitle) + ") - tap to retry";
       }
     };
     input.click();
   }
 
+  // One product: photo, name and stock. Tapping it opens the three numbers
+  // that can be changed in place (no LLM involved).
   function buildInventoryRow(item) {
-    const row = document.createElement("tr");
-    const isLow =
-      item.reorder_threshold != null && item.current_quantity <= item.reorder_threshold;
+    const low = isLowStock(item);
+    const open = openItemName === item.name;
 
-    if (isLow) row.classList.add("low-stock");
-
-    const categoryCell = document.createElement("td");
-    categoryCell.textContent = item.category || "--";
-    row.appendChild(categoryCell);
-
-    const nameCell = document.createElement("td");
-    nameCell.className = "item-name-cell";
-    nameCell.textContent = item.name + (isLow ? " ⚠️" : "");
-    row.appendChild(nameCell);
-
-    const imageCell = document.createElement("td");
-    row.appendChild(imageCell);
-
-    const imageInner = document.createElement("div");
-    imageInner.className = "image-cell-inner";
-    imageCell.appendChild(imageInner);
+    const photoBtn = mk("button", {
+      class: "photo-btn", type: "button",
+      "aria-label": (item.image_path ? "Change the photo of " : "Add a photo of ") + item.name,
+    });
+    photoBtn.innerHTML = CAMERA_ICON;
+    photoBtn.addEventListener("click", function () { showPhotoMenu(item, photoBtn); });
 
     if (item.image_path) {
-      const imgUrl = "/product_images/" + item.image_path.split("/").pop();
-      appendAuthenticatedImage(imageInner, imgUrl, "inventory-row-image");
+      appendAuthenticatedImage(photoBtn, "/product_images/" + item.image_path.split("/").pop(), "thumb-img");
     }
 
-    const photoBtn = document.createElement("button");
-    photoBtn.className = "photo-btn";
-    // Icon only: a text label here widens the Image column enough to push
-    // Stock/Price off a phone-width screen.
-    photoBtn.textContent = "📷";
-    photoBtn.title = item.image_path
-      ? "Change this product's photo (camera or gallery)"
-      : "Add a photo of this product (camera or gallery)";
-    photoBtn.setAttribute("aria-label", photoBtn.title);
-    photoBtn.addEventListener("click", function () {
-      showPhotoMenu(item, photoBtn);
+    const qty = formatQuantity(item.current_quantity);
+    const main = mk("button", { class: "stock-main", type: "button", "aria-expanded": String(open) },
+      mk("span", { class: "stock-text" },
+        mk("span", { class: "stock-name", text: item.name }),
+        mk("span", { class: "stock-meta", text: [item.category, item.sale_price != null ? formatMoney(item.sale_price) : ""].filter(Boolean).join(" · ") })),
+      mk("span", { class: "stock-qty", text: low ? qty + " left" : qty }));
+    main.addEventListener("click", function () {
+      openItemName = open ? null : item.name;
+      renderInventoryTable();
     });
-    imageInner.appendChild(photoBtn);
 
-    const stockCell = document.createElement("td");
-    stockCell.className = "num editable-cell";
-    stockCell.textContent = formatQuantity(item.current_quantity);
-    stockCell.title = "Tap to adjust stock";
-    stockCell.addEventListener("click", function () {
-      // Without this guard, clicking anything INSIDE the already-open
-      // editor (the Save button, even just focusing an input) bubbles
-      // up to this same listener and re-triggers openStockEditor,
-      // silently tearing down and rebuilding the editor (fresh inputs,
-      // fresh errorEl) out from under the click that's still being
-      // handled -- confirmed real bug: Save appeared to do nothing,
-      // because by the time its handler resumed after its own await,
-      // the errorEl it was about to update had already been replaced.
-      if (stockCell.classList.contains("editing")) return;
-      openStockEditor(stockCell, item);
+    return mk("div", { class: "stock-card" + (low ? " low-stock" : "") },
+      mk("div", { class: "stock-row" }, photoBtn, main),
+      open ? mk("div", { class: "stock-fields" },
+        buildStockField("In stock", qty, function (cell) { openStockEditor(cell, item); }),
+        buildStockField("You pay", formatMoney(item.cost_price), function (cell) { openPriceEditor(cell, item, "cost_price"); }),
+        buildStockField("You sell at", formatMoney(item.sale_price), function (cell) { openPriceEditor(cell, item, "sale_price"); })) : null);
+  }
+
+  function buildStockField(label, text, openEditor) {
+    const cell = mk("div", { class: "editable-cell", text: text });
+    const box = mk("div", { class: "stock-field", role: "button", tabindex: "0", "aria-label": label + " " + text + ", change" },
+      mk("small", { text: label }), cell);
+
+    function edit() {
+      // Guarded because clicks inside the open editor bubble up to here too;
+      // reopening would tear the editor down under the click being handled.
+      if (!cell.classList.contains("editing")) openEditor(cell);
+    }
+
+    box.addEventListener("click", edit);
+    box.addEventListener("keydown", function (e) {
+      if (e.target === box && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); edit(); }
     });
-    row.appendChild(stockCell);
-
-    const priceCell = document.createElement("td");
-    priceCell.className = "num editable-cell";
-    priceCell.textContent = item.cost_price != null ? formatMoney(item.cost_price) : "--";
-    priceCell.title = "Tap to change cost price (what you pay the supplier)";
-    priceCell.addEventListener("click", function () {
-      if (priceCell.classList.contains("editing")) return;
-      openPriceEditor(priceCell, item, "cost_price");
-    });
-    row.appendChild(priceCell);
-
-    const salePriceCell = document.createElement("td");
-    salePriceCell.className = "num editable-cell";
-    salePriceCell.textContent = item.sale_price != null ? formatMoney(item.sale_price) : "--";
-    salePriceCell.title = "Tap to set sale price (what the customer pays)";
-    salePriceCell.addEventListener("click", function () {
-      if (salePriceCell.classList.contains("editing")) return;
-      openPriceEditor(salePriceCell, item, "sale_price");
-    });
-    row.appendChild(salePriceCell);
-
-    return row;
+    return box;
   }
 
   // Builds the Save/Cancel pair + wiring shared by both inline
@@ -3281,7 +2836,7 @@
 
     const reasonInput = document.createElement("input");
     reasonInput.type = "text";
-    reasonInput.placeholder = "Reason (required)";
+    reasonInput.placeholder = "Why? e.g. counted again";
     reasonInput.className = "inline-edit-input";
 
     const controls = buildInlineEditButtons(cell, originalText, async function () {
@@ -3289,7 +2844,7 @@
       const reason = reasonInput.value.trim();
 
       if (Number.isNaN(newQuantity)) return "Enter a valid number.";
-      if (!reason) return "Reason is required -- this is the audit-trail tool for a correction.";
+      if (!reason) return "Say why, e.g. counted again, damaged.";
 
       controls.saveBtn.disabled = true;
       controls.cancelBtn.disabled = true;
@@ -3497,12 +3052,15 @@
   function setBusiness(biz) {
     currentBusiness = biz;
     appTitle.textContent = biz && biz.name ? biz.name : "Shop Inventory";
+    document.getElementById("biz-btn").classList.toggle("hidden", !(biz && biz.role === "admin"));
     document.title = (biz && biz.name ? biz.name + " - " : "") + "Shop Inventory Assistant";
   }
 
   function showGate(me) {
     setupEl.classList.add("hidden");
     chatEl.classList.add("hidden");
+    appEl.classList.remove("ready");
+    menuBtn.classList.remove("hidden");
     signoutBtn.classList.remove("hidden");
     document.querySelector(".header-actions").classList.add("gate-mode");
     gateEl.classList.remove("hidden");
@@ -3587,7 +3145,7 @@
 
   function newSale(query) {
     return {
-      stage: "build",      // build -> buyer -> done
+      stage: "build",      // build -> buyer -> confirm -> done
       query: query || "",
       results: [],
       searched: false,
@@ -3672,20 +3230,27 @@
   function renderSale() {
     saleBody.innerHTML = "";
     saleFoot.innerHTML = "";
+    saleBody.classList.toggle("done", sale.stage === "done");
 
     if (sale.stage === "build") renderSaleBuild();
     else if (sale.stage === "buyer") renderSaleBuyer();
+    else if (sale.stage === "confirm") renderSaleConfirm();
     else renderSaleDone();
+
+    // Redrawing removes whatever had the keyboard's focus; keep it in the panel.
+    if (!saleOverlay.classList.contains("hidden") && !saleOverlay.contains(document.activeElement)) {
+      saleOverlay.firstElementChild.focus();
+    }
   }
 
   // -- stage 1: pick products, repeat until Finalize
 
   function renderSaleBuild() {
-    saleTitle.textContent = "New sale";
+    saleTitle.textContent = "New bill";
 
     saleBody.appendChild(mk("div", { class: "sale-ready", text: sale.lines.length
-      ? "Added " + sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + ". Search another product, or press Finalize."
-      : "Ready. Type a product name to find it in your inventory." }));
+      ? "Added " + sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + ". Search for another, or tap Next."
+      : "Search for the first product." }));
 
     if (sale.notice) saleBody.appendChild(mk("div", { class: "sale-note", text: sale.notice }, sale.ready === false && currentBusiness && currentBusiness.role === "admin"
       ? mk("div", null, mk("button", { class: "btn small", type: "button", style: "margin-top:8px", text: "Open business details", onclick: function () { closeSale(); openBusiness("details"); } }))
@@ -3720,10 +3285,10 @@
 
   function renderBuildFoot() {
     saleFoot.innerHTML = "";
-    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Cancel sale", onclick: function () {
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Cancel", onclick: function () {
       if (!sale.lines.length || confirm("Discard this sale? Nothing has been recorded yet.")) closeSale();
     } }));
-    saleFoot.appendChild(mk("button", { class: "btn primary", type: "button", text: "Finalize", disabled: !sale.lines.length || sale.ready === false, onclick: function () {
+    saleFoot.appendChild(mk("button", { class: "btn primary", type: "button", text: "Next", disabled: !sale.lines.length || sale.ready === false, onclick: function () {
       sale.stage = "buyer";
       sale.error = "";
       renderSale();
@@ -3763,7 +3328,7 @@
       return;
     }
 
-    box.appendChild(mk("div", { class: "sale-section-title", text: "Similar products (tap to pick one or more)" }));
+    box.appendChild(mk("div", { class: "sale-section-title", text: "Tap to pick one or more" }));
 
     sale.results.forEach(function (item) {
       const picked = sale.picks.some(function (p) { return p.item.id === item.id; });
@@ -3866,7 +3431,7 @@
     renderPicks();
     renderCart();
     renderBuildFoot();
-    saleBody.firstChild.textContent = "Added " + sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + ". Search another product, or press Finalize.";
+    saleBody.firstChild.textContent = "Added " + sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + ". Search for another, or tap Next.";
     sale.dom.input.focus();
   }
 
@@ -3916,7 +3481,7 @@
       mk("div", { class: "row total" }, mk("span", { text: "Total" }), totalValue)));
   }
 
-  // -- stage 2: buyer details (all optional), then Done
+  // -- stage 2: buyer details (all optional), then Review
 
   function renderSaleBuyer() {
     saleTitle.textContent = "Buyer details";
@@ -3931,23 +3496,67 @@
     phone.addEventListener("input", function () { sale.buyer.phone = phone.value; });
     address.addEventListener("input", function () { sale.buyer.address = address.value; });
 
-    saleBody.appendChild(mk("div", { class: "sale-ready", text: sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + " · total " + rupees(totals.total) + " (final amounts are worked out when the bill is created)" }));
-    saleBody.appendChild(mk("p", { class: "sale-section-title", text: "All optional. Leave blank for a walk-in customer." }));
+    saleBody.appendChild(mk("div", { class: "sale-ready", text: sale.lines.length + " item" + (sale.lines.length === 1 ? "" : "s") + ", total " + rupees(totals.total) }));
+    saleBody.appendChild(mk("div", { class: "sale-note plain", text: "All optional. Skip it for a walk-in customer." }));
     saleBody.appendChild(mk("div", null, mk("label", { text: "Buyer name" }), name));
     saleBody.appendChild(mk("div", null, mk("label", { text: "Phone number" }), phone));
     saleBody.appendChild(mk("div", null, mk("label", { text: "Address" }), address));
     sale.dom.error = mk("div", { class: "sale-error", text: sale.error });
     saleBody.appendChild(sale.dom.error);
 
-    const done = mk("button", { class: "btn primary", type: "button", text: sale.busy ? "Creating bill..." : "Done: create bill", disabled: sale.busy });
-    done.addEventListener("click", finalizeSale);
-
-    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Back", disabled: sale.busy, onclick: function () {
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Back", onclick: function () {
       sale.stage = "build";
       sale.error = "";
       renderSale();
     } }));
-    saleFoot.appendChild(done);
+    saleFoot.appendChild(mk("button", { class: "btn primary", type: "button", text: "Review bill", onclick: function () {
+      sale.stage = "confirm";
+      sale.error = "";
+      renderSale();
+    } }));
+  }
+
+  // -- stage 3: one last look. Only the button here records anything.
+
+  function renderSaleConfirm() {
+    saleTitle.textContent = "Check this bill";
+    const totals = saleTotals();
+    const stock = new Map();
+
+    saleBody.appendChild(mk("div", { class: "sale-ready", text: "Nothing is saved yet. Making the bill reduces your stock, and a bill can't be edited afterwards." }));
+
+    sale.lines.forEach(function (line) {
+      const a = lineAmounts(line);
+      const seen = stock.get(line.item.id);
+      stock.set(line.item.id, { item: line.item, qty: (seen ? seen.qty : 0) + line.qty });
+      saleBody.appendChild(mk("div", { class: "cart-line" },
+        mk("div", null, mk("div", { text: line.item.name }),
+          mk("div", { class: "sub", text: line.qty + " × " + rupees(Math.round(line.price * 100)) + (line.discValue ? " · " + discountText(line) : "") })),
+        mk("div", { class: "amt", text: rupees(a.net) })));
+    });
+
+    saleBody.appendChild(mk("div", { class: "totals-box" },
+      mk("div", { class: "row" }, mk("span", { text: "Subtotal" }), mk("span", { text: rupees(totals.gross) })),
+      totals.disc ? mk("div", { class: "row" }, mk("span", { text: "Discount" }), mk("span", { text: "-" + rupees(totals.disc) })) : null,
+      mk("div", { class: "row" }, mk("span", { text: "Tax (" + totals.rate + "%)" }), mk("span", { text: rupees(totals.tax) })),
+      mk("div", { class: "row total" }, mk("span", { text: "Total" }), mk("span", { text: rupees(totals.total) }))));
+
+    saleBody.appendChild(mk("div", { class: "sale-section-title", text: "Stock after this sale" }));
+    stock.forEach(function (entry) {
+      saleBody.appendChild(mk("div", { class: "list-row" }, mk("span", { text: entry.item.name }),
+        mk("span", { class: "nowrap", text: formatQuantity(entry.item.current_quantity) + " → " + formatQuantity(entry.item.current_quantity - entry.qty) })));
+    });
+
+    saleBody.appendChild(mk("div", { class: "sale-section-title", text: "Buyer: " + ([sale.buyer.name, sale.buyer.phone, sale.buyer.address].map(function (v) { return v.trim(); }).filter(Boolean).join(", ") || "walk-in customer") }));
+    sale.dom.error = mk("div", { class: "sale-error", text: sale.error });
+    saleBody.appendChild(sale.dom.error);
+
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Back", disabled: sale.busy, onclick: function () {
+      sale.stage = "buyer";
+      sale.error = "";
+      renderSale();
+    } }));
+    saleFoot.appendChild(mk("button", { class: "btn primary", type: "button", text: sale.busy ? "Making bill..." : "Make bill", disabled: sale.busy, onclick: finalizeSale }));
   }
 
   async function finalizeSale() {
@@ -3973,6 +3582,9 @@
       const data = await apiJson("/sale/finalize", "POST", payload);
       sale.bill = data;
       sale.stage = "done";
+      refreshToday();
+      if (!VIEWS.bills.classList.contains("hidden")) renderBillsView();
+      if (!VIEWS.stock.classList.contains("hidden")) openInventoryView();
       addMessage("assistant", "Bill " + data.bill.bill_number + " created, total " + rupees(Math.round(data.bill.total * 100)) + ". Stock has been reduced.");
     } catch (err) {
       if (err.message === "unauthorized") return;
@@ -3983,16 +3595,18 @@
     renderSale();
   }
 
-  // -- stage 3: the bill
+  // -- stage 4: the bill
 
   function renderSaleDone() {
-    saleTitle.textContent = "Bill created";
+    saleTitle.textContent = "Bill made";
     const bill = sale.bill.bill;
+    const tick = mk("div");
+    tick.innerHTML = CHECK_ICON;
 
     saleBody.appendChild(mk("div", { class: "sale-ready" },
-      mk("div", { style: "font-weight:700;font-size:16px", text: bill.bill_number }),
-      mk("div", { text: "Total " + rupees(Math.round(bill.total * 100)) + " · " + bill.line_count + " item" + (bill.line_count === 1 ? "" : "s") }),
-      mk("div", { class: "meta", style: "color:var(--text-dim);font-size:12px;margin-top:4px", text: "Saved. Stock has been reduced." })));
+      tick,
+      mk("div", { class: "made" }, "Bill made.", mk("br"), rupees(Math.round(bill.total * 100))),
+      mk("div", { text: bill.bill_number + ". Stock is updated." })));
     sale.dom.error = mk("div", { class: "sale-error" });
     saleBody.appendChild(sale.dom.error);
 
@@ -4002,15 +3616,15 @@
     saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Download PDF", onclick: function () {
       openBill(sale.bill.pdf_url, bill.bill_number + ".pdf").catch(function (e) { setSaleError(e.message); });
     } }));
-    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "New sale", onclick: function () { openSale(""); } }));
+    saleFoot.appendChild(mk("button", { class: "btn", type: "button", text: "Next customer", onclick: function () { openSale(""); } }));
   }
 
-  // ---- Business panel: bills, details, team -----------------------------
+  // ---- Bills view, and the business panel: details, team -----------------------------
 
-  let bizTab = "bills";
+  let bizTab = "details";
 
   function openBusiness(tab) {
-    bizTab = tab || "bills";
+    bizTab = tab || "details";
     bizOverlay.classList.remove("hidden");
     renderBusiness();
   }
@@ -4023,8 +3637,7 @@
     bizTitle.textContent = (currentBusiness && currentBusiness.name) || "Business";
     bizTabs.innerHTML = "";
 
-    const tabs = [["bills", "Bills"]];
-    if (isAdmin()) tabs.push(["details", "Details"], ["team", "Team"]);
+    const tabs = [["details", "Details"], ["team", "Team"]];
 
     tabs.forEach(function (t) {
       bizTabs.appendChild(mk("button", { class: "biz-tab" + (bizTab === t[0] ? " active" : ""), type: "button", text: t[1], onclick: function () {
@@ -4035,22 +3648,23 @@
 
     bizBody.innerHTML = "";
 
-    if (bizTab === "details" && isAdmin()) renderDetailsTab();
-    else if (bizTab === "team" && isAdmin()) renderTeamTab();
-    else renderBillsTab();
+    if (!isAdmin()) return; // the menu hides this from operators; the server refuses them anyway
+    if (bizTab === "team") renderTeamTab();
+    else renderDetailsTab();
   }
 
-  async function renderBillsTab() {
-    bizBody.appendChild(mk("button", { class: "btn primary", type: "button", text: "New sale", onclick: function () { closeBusiness(); openSale(""); } }));
+  async function renderBillsView() {
     const list = mk("div", null, mk("div", { class: "sale-note", text: "Loading bills..." }));
-    bizBody.appendChild(list);
+    VIEWS.bills.replaceChildren(
+      mk("button", { class: "btn primary", type: "button", text: "Make a bill", onclick: function () { openSale(""); } }),
+      list);
 
     try {
       const data = await apiJson("/bills", "GET");
       list.innerHTML = "";
 
       if (!data.bills.length) {
-        list.appendChild(mk("div", { class: "sale-note", text: "No bills yet. Make a sale and the bill will show up here." }));
+        list.appendChild(mk("div", { class: "sale-note", text: "No bills yet. The first one you make will show up here." }));
         return;
       }
 
@@ -4115,7 +3729,7 @@
         });
         setBusiness(next);
         bizTitle.textContent = next.name;
-        message.style.color = "#4caf50";
+        message.style.color = "var(--ok)";
         message.textContent = "Saved.";
       } catch (err) {
         if (err.message !== "unauthorized") message.textContent = err.message;
@@ -4185,18 +3799,12 @@
     load();
   }
 
-  document.getElementById("sale-btn").addEventListener("click", function () { openSale(""); });
   document.getElementById("sale-close").addEventListener("click", function () {
     if (sale && sale.stage !== "done" && sale.lines.length && !confirm("Close and discard this sale? Nothing has been recorded yet.")) return;
     closeSale();
   });
-  document.getElementById("biz-btn").addEventListener("click", function () { openBusiness("bills"); });
+  document.getElementById("biz-btn").addEventListener("click", function () { openBusiness("details"); });
   document.getElementById("biz-close").addEventListener("click", closeBusiness);
-
-  inventoryBtn.addEventListener("click", openInventoryView);
-  inventoryCloseBtn.addEventListener("click", function () {
-    inventoryOverlay.classList.add("hidden");
-  });
 
   // On load: a stored token or a live Google session goes straight to
   // chat -- a wrong/expired one gets caught by the first 401 and bounces

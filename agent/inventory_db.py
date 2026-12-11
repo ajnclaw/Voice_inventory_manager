@@ -23,10 +23,11 @@
 import contextvars
 import re
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-from . import config
+from . import config, sqlite_util
 from .config import INVENTORY_DB
 from .db_migrate import ensure_columns
 
@@ -521,10 +522,28 @@ def _ensure_schema(conn):
     conn.commit()
 
 
-def _connect():
-    conn = sqlite3.connect(INVENTORY_DB)
-    conn.row_factory = sqlite3.Row
-    _ensure_schema(conn)
+# Two requests must not both try to create or upgrade the tables.
+_schema_lock = threading.Lock()
+
+
+def _connect(write=False):
+    """
+    write=True takes the database's write lock before anything is read, so
+    a check ("are there 3 left?") and the change based on it can't have
+    another request's sale land in between.
+    """
+    conn = sqlite_util.connect(INVENTORY_DB)
+
+    try:
+        with _schema_lock:
+            _ensure_schema(conn)
+
+        if write:
+            conn.execute("BEGIN IMMEDIATE")
+    except BaseException:
+        conn.close()
+        raise
+
     return conn
 
 
@@ -581,7 +600,7 @@ def rename_item(old_name, new_name):
 
     new_name = new_name.strip()
 
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         item_row = _get_item_row(conn, old_name)  # raises ItemNotFound if missing
 
         clash = conn.execute(
@@ -610,7 +629,7 @@ def set_category(item_name, category):
     actually belongs to (see agent/import_extractor.py's category
     rule). Quantity, price, and transaction history are untouched.
     """
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         item_row = _get_item_row(conn, item_name)  # raises ItemNotFound if missing
 
         conn.execute(
@@ -633,7 +652,7 @@ def set_price(item_name, cost_price=None, sale_price=None):
     if cost_price is None and sale_price is None:
         raise ValueError("Give at least one of cost_price or sale_price to update.")
 
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         item_row = _get_item_row(conn, item_name)  # raises ItemNotFound if missing
 
         new_cost = cost_price if cost_price is not None else item_row["cost_price"]
@@ -655,7 +674,7 @@ def set_image(item_name, image_path):
     can't lose a picture. Quantity, price, and transaction history are
     untouched.
     """
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         item_row = _get_item_row(conn, item_name)  # raises ItemNotFound if missing
 
         conn.execute(
@@ -697,7 +716,7 @@ def add_item(
 ):
     business_id = current_business_id()
 
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         existing = conn.execute(
             "SELECT id FROM items WHERE business_id = ? AND name = ?",
             (business_id, name),
@@ -854,7 +873,7 @@ def record_sale(item_name, quantity, unit_price=None, note=None):
     if quantity <= 0:
         raise ValueError("Sale quantity must be positive.")
 
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         item_row = _get_item_row(conn, item_name)
 
         if item_row["current_quantity"] < quantity:
@@ -880,7 +899,7 @@ def record_restock(item_name, quantity, unit_cost=None, note=None):
     if quantity <= 0:
         raise ValueError("Restock quantity must be positive.")
 
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         item_row = _get_item_row(conn, item_name)
 
         new_quantity, _ = _apply_transaction(
@@ -902,7 +921,7 @@ def adjust_stock(item_name, new_quantity, reason):
             "so it needs an audit trail (e.g. 'found 3 damaged', 'miscount')."
         )
 
-    with _connect() as conn:
+    with _connect(write=True) as conn:
         item_row = _get_item_row(conn, item_name)
         previous_quantity = item_row["current_quantity"]
         delta = new_quantity - previous_quantity
@@ -1037,8 +1056,29 @@ def list_low_stock():
     return [_item_row_to_dict(row) for row in rows]
 
 
+def _to_utc(iso):
+    """
+    An ISO 8601 time as the UTC string the ledger stores. Ledger times are
+    compared as text, so one with another offset (+05:30) has to be
+    converted first. No offset at all means the shop's own time.
+    """
+    try:
+        when = datetime.fromisoformat(re.sub(r"[zZ]$", "+00:00", str(iso).strip()))
+    except ValueError:
+        raise ValueError(f"'{iso}' isn't an ISO 8601 date/time, e.g. 2026-01-31T00:00:00+05:30.")
+
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=config.shop_timezone())
+
+    return when.astimezone(timezone.utc).isoformat()
+
+
 def sales_report(since_iso):
     """
+    Sales recorded without a price can't be counted as revenue; they are
+    reported as quantity_without_price so a partial total isn't read as
+    the whole one.
+
     since_iso: an absolute ISO 8601 datetime string -- resolving relative
     language ("this week", "this month") against the current time happens
     in the system prompt/tool-calling layer, the same division of
@@ -1050,12 +1090,13 @@ def sales_report(since_iso):
             "JOIN items i ON i.id = t.item_id AND i.business_id = t.business_id "
             "WHERE t.business_id = ? AND t.type = 'sale' AND t.created_at >= ? "
             "ORDER BY t.created_at",
-            (current_business_id(), since_iso),
+            (current_business_id(), _to_utc(since_iso)),
         ).fetchall()
 
     total_quantity = 0
     total_revenue = 0.0
     revenue_known = False
+    quantity_without_price = 0
     by_item = {}
 
     for row in rows:
@@ -1063,7 +1104,8 @@ def sales_report(since_iso):
         total_quantity += qty
 
         entry = by_item.setdefault(
-            row["item_name"], {"quantity": 0, "revenue": 0.0}
+            row["item_name"],
+            {"quantity": 0, "revenue": 0.0, "quantity_without_price": 0},
         )
         entry["quantity"] += qty
 
@@ -1072,10 +1114,14 @@ def sales_report(since_iso):
             total_revenue += revenue
             entry["revenue"] += revenue
             revenue_known = True
+        else:
+            entry["quantity_without_price"] += qty
+            quantity_without_price += qty
 
     return {
         "since": since_iso,
         "total_quantity_sold": total_quantity,
         "total_revenue": total_revenue if revenue_known else None,
+        "quantity_without_price": quantity_without_price,
         "by_item": by_item,
     }

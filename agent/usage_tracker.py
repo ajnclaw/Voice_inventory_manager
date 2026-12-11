@@ -5,18 +5,32 @@
 # survive a server restart (which this project has been through many
 # times in one evening alone), not reset to zero every time.
 
-import sqlite3
+import threading
 from datetime import datetime, timezone
 
+from . import sqlite_util
 from .config import PROJECT_ROOT
 from .db_migrate import ensure_columns
 
 USAGE_DB = PROJECT_ROOT / "usage.db"
 
+_schema_lock = threading.Lock()
+
 
 def _connect():
-    conn = sqlite3.connect(USAGE_DB)
-    conn.row_factory = sqlite3.Row
+    conn = sqlite_util.connect(USAGE_DB)
+
+    try:
+        with _schema_lock:
+            _ensure_schema(conn)
+    except BaseException:
+        conn.close()
+        raise
+
+    return conn
+
+
+def _ensure_schema(conn):
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS llm_calls (
@@ -42,7 +56,6 @@ def _connect():
             "business_id": "INTEGER",
         },
     )
-    return conn
 
 
 def record_call(

@@ -26,7 +26,7 @@ anything that changes the catalog**.
 - **Table view.** Filter, sort, and edit stock/price inline, no LLM call.
 - **Guided billing.** Say "record a sale" and a sale panel opens: search a
   product, pick one or more similar ones, set quantity, price and discount,
-  repeat, press Finalize, optionally fill in the buyer, press Done. That makes
+  repeat, press Next, optionally fill in the buyer, review, confirm. That makes
   a numbered bill (print view + PDF in a purple invoice layout), saves the sale
   and reduces stock in one atomic step. See "Businesses and billing" below.
 - **Several businesses.** Each business registers (name, address, phone,
@@ -73,10 +73,12 @@ Design decisions and trade-offs:
   `adjust_stock`, `check_stock`, `list_inventory`, `list_low_stock`,
   `sales_report`, and `start_sale` (opens the sale panel, nothing else). No
   file, shell, or network tools.
-- **Routine writes are auto-approved; catalog changes are not.** A wrong
-  sale or restock is cheap to fix with a corrective ledger entry
-  (`AGENT_AUTO_APPROVE`, see `agent/approval_manager.py`). Adding items
-  and bulk imports always need explicit owner review.
+- **The chat never changes anything by itself.** Every sale, restock,
+  correction or price/name change it proposes is shown as a Confirm / Cancel
+  card (plain "yes"/"no", typed or spoken, works too) and only runs once
+  confirmed (`agent/pending_actions.py`). A sale with no price given uses the
+  item's saved sale price, editable on the card. Adding items, bulk imports
+  and bills have their own review steps.
 - **One database, a `business_id` on every row.** The shop that existed
   first is business 1 and keeps its data and ids. Every inventory function
   works on exactly one business, set per request from who is signed in (never
@@ -86,7 +88,7 @@ Design decisions and trade-offs:
 - **The model can open the sale panel, never make a bill.** `start_sale` only
   opens the panel in the browser. `finalize_sale` has no tool schema, and the
   responder refuses any tool name the model wasn't offered, so a bill exists
-  only because a person pressed Done.
+  only because a person pressed Make bill.
 - **Minimal dependencies.** Python stdlib plus PyMuPDF for PDFs. Image
   and handwriting reading goes through the same hosted multimodal LLM as
   chat, so there is no local model or GPU and it runs on a t3.micro.
@@ -154,7 +156,7 @@ nothing changes for them. Other businesses:
   blank line. Until name, address and phone are filled in, a bill
   can't be made. For business 1 fill them in once after the update.
 
-**Making a bill.** Say or type "record a sale" (or tap **Sale** in the header):
+**Making a bill.** Say or type "record a sale" (or tap **Make a bill** on the Ask or Bills tab):
 
 1. The panel opens and says it is ready. Type a product; it lists similar
    products from that business's inventory (built on `search_items`, whole
@@ -163,12 +165,13 @@ nothing changes for them. Other businesses:
    or typed if there is none) and an optional discount per item, as rupees or
    percent. Add to bill. Repeat for more products.
 3. Set the tax rate if needed (the business default is prefilled). Press
-   **Finalize**; fill in the buyer's name, phone and address, all optional;
-   press **Done**.
+   **Next**; fill in the buyer's name, phone and address, all optional; press
+   **Review bill**, check it, and press **Make bill**. Nothing is saved before
+   that last press.
 4. The server creates the bill in **one database transaction**: the bill, its
    lines, one ledger entry per line (`sale`, tagged with the bill and the
    person) and the stock reduction are written together or not at all. The
-   panel then offers View / Print, Download PDF and New sale.
+   panel then offers View / Print, Download PDF and Next customer.
 
 Rules: a sale that would take stock below zero is refused (nothing is
 written); the sale price is what the customer pays and `cost_price` is never
@@ -279,6 +282,8 @@ POST   /sale/finalize         {"request_id", "lines": [{item_id, quantity, unit_
 GET    /bills                 recent bills of the caller's business
 GET    /bills/<id>            one bill as JSON;  /bills/<id>/view  print page;  /bills/<id>/pdf  PDF
                               (another business's bill is a 404)
+POST   /actions/confirm       {"id", "prices"?} runs the change a /chat reply proposed (its "pending_actions")
+POST   /actions/cancel        {"id"} drops it
 POST   /feedback              {"run_id", "rating": "up"|"down"} thumbs on a reply
 POST   /upload                file (CSV / PDF / photo) -> extracted candidates, no writes
 POST   /import/confirm        {"items": [...]} -> applies reviewed items

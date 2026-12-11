@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 
 from . import config
 from .billing import format_money, format_quantity
+from .pdf_lock import PDF_LOCK
 
 PURPLE = "#92278f"
 LILAC = "#f1cdef"
@@ -25,12 +26,7 @@ DEFAULT_ROWS = 8  # the template shows eight striped rows even when empty
 
 
 def _timezone():
-    try:
-        from zoneinfo import ZoneInfo
-
-        return ZoneInfo(config.ADMIN_TIMEZONE)
-    except Exception:
-        return timezone.utc
+    return config.shop_timezone()
 
 
 def format_date(iso):
@@ -266,6 +262,11 @@ def _rgb(hex_color):
 
 
 def render_pdf(bill):
+    with PDF_LOCK:
+        return _render_pdf(bill)
+
+
+def _render_pdf(bill):
     import pymupdf
 
     purple, lilac, stripe = _rgb(PURPLE), _rgb(LILAC), _rgb(STRIPE)

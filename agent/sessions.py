@@ -8,10 +8,11 @@
 # to mean "one sitting" -- and because the same logic then also covers the
 # shared bearer token, which has no cookie at all.
 #
-# The server is single-threaded (see agent_server.py), so the
-# read-then-write in touch() cannot race with itself.
+# Requests run in parallel threads (a page load sends several at once), so
+# touch() holds a lock: otherwise each would start its own new session.
 
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 
 from . import monitoring
@@ -21,6 +22,8 @@ from .config import SESSION_IDLE_SECONDS
 # (the phone app, scripts). They have no email; this stands in as one
 # identity so their activity is still grouped rather than "unattributed".
 BEARER_USER = "bearer-token"
+
+_touch_lock = threading.Lock()
 
 
 def _parse(timestamp):
@@ -37,7 +40,7 @@ def touch(user_email, now=None, remote_addr=None, user_agent=None, idle_seconds=
     now = now or datetime.now(timezone.utc)
     idle = timedelta(seconds=SESSION_IDLE_SECONDS if idle_seconds is None else idle_seconds)
 
-    with monitoring._connect() as conn:
+    with _touch_lock, monitoring._connect() as conn:
         row = conn.execute(
             "SELECT id, last_seen_at FROM sessions WHERE user_email = ? "
             "ORDER BY last_seen_at DESC LIMIT 1",
